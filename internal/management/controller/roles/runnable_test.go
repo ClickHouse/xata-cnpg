@@ -38,6 +38,7 @@ import (
 	apiv1 "github.com/xataio/xata-cnpg/api/v1"
 	"github.com/xataio/xata-cnpg/internal/scheme"
 	"github.com/xataio/xata-cnpg/pkg/management/postgres"
+	cnpgutils "github.com/xataio/xata-cnpg/pkg/utils"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -61,7 +62,7 @@ var _ = Describe("Role synchronizer tests", func() {
 	)
 
 	BeforeEach(func() {
-		db, mock, err = sqlmock.New(sqlmock.QueryMatcherOption(sqlmock.QueryMatcherEqual))
+		db, mock, err = sqlmock.New(sqlmock.QueryMatcherOption(scramAwareMatcher))
 		Expect(err).ToNot(HaveOccurred())
 		DeferCleanup(func() {
 			Expect(mock.ExpectationsWereMet()).To(Succeed())
@@ -576,6 +577,7 @@ const (
 	secretNameNoUser   = "vinci-secret-no-user"
 	secretNameNoPass   = "vinci-secret-no-pass"
 	secretNameNotExist = "vinci-secret-name-not-exist"
+	secretNamePassthru = "vinci-secret-passthrough"
 	userNameNotExist   = "vinci-not-exist"
 )
 
@@ -619,8 +621,21 @@ var _ = DescribeTable("role secrets test",
 				corev1.BasicAuthUsernameKey: []byte(userName),
 			},
 		}
+		secretPassthrough := corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      secretNamePassthru,
+				Namespace: namespace,
+				Annotations: map[string]string{
+					cnpgutils.PasswordPassthroughAnnotationName: "enabled",
+				},
+			},
+			Data: map[string][]byte{
+				corev1.BasicAuthUsernameKey: []byte(userName),
+				corev1.BasicAuthPasswordKey: []byte(password),
+			},
+		}
 		cl := fake.NewClientBuilder().WithScheme(scheme.BuildWithAllKnownScheme()).
-			WithObjects(&secret, &secretNoUser, &secretNoPass).
+			WithObjects(&secret, &secretNoUser, &secretNoPass, &secretPassthrough).
 			Build()
 		ctx := context.Background()
 		decoded, err := getPassword(ctx, cl, roleConfigurationAdapter{RoleConfiguration: *roleConfig}, namespace)
@@ -632,6 +647,7 @@ var _ = DescribeTable("role secrets test",
 
 		Expect(decoded.username).To(Equal(expectedResult.username))
 		Expect(decoded.password).To(Equal(expectedResult.password))
+		Expect(decoded.passthrough).To(Equal(expectedResult.passthrough))
 		if (expectedResult == passwordSecret{}) {
 			Expect(decoded).To(BeZero())
 		}
@@ -695,5 +711,19 @@ var _ = DescribeTable("role secrets test",
 		},
 		passwordSecret{},
 		true,
+	),
+	Entry("Surfaces the passwordPassthrough annotation on the secret",
+		&apiv1.RoleConfiguration{
+			Name: userName,
+			PasswordSecret: &apiv1.LocalObjectReference{
+				Name: secretNamePassthru,
+			},
+		},
+		passwordSecret{
+			username:    userName,
+			password:    password,
+			passthrough: true,
+		},
+		false,
 	),
 )
