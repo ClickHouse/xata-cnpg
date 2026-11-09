@@ -115,9 +115,6 @@ var _ = Describe("Postgres RoleManager implementation test", func() {
 			"NOSUPERUSER CONNECTION LIMIT 2 IN ROLE \"pg_monitoring\" PASSWORD 'myPassword' VALID UNTIL '2100-01-01 00:00:00Z'",
 		wantedRole.Name)
 
-	wantedLogStatementSuppressionStmt := "SET LOCAL log_statement = 'none'"
-	wantedLogPreventionStmt := "SET LOCAL log_min_error_statement = 'PANIC'"
-
 	wantedRoleWithoutValidUntilExpectedCrtStmt := fmt.Sprintf(
 		"CREATE ROLE \"%s\" BYPASSRLS NOCREATEDB CREATEROLE NOINHERIT LOGIN NOREPLICATION "+
 			"NOSUPERUSER CONNECTION LIMIT 2 IN ROLE \"pg_monitoring\" PASSWORD 'myPassword'",
@@ -260,14 +257,11 @@ var _ = Describe("Postgres RoleManager implementation test", func() {
 		db, mock, err := sqlmock.New(sqlmock.QueryMatcherOption(sqlmock.QueryMatcherEqual))
 		Expect(err).ToNot(HaveOccurred())
 
-		mock.ExpectBegin()
-		mock.ExpectExec(wantedLogStatementSuppressionStmt).
-			WillReturnResult(sqlmock.NewResult(0, 1))
-		mock.ExpectExec(wantedLogPreventionStmt).
-			WillReturnResult(sqlmock.NewResult(0, 1))
+		expectSuppressedLogging(mock)
 		mock.ExpectExec(wantedRoleWithPassExpectedCrtStmt).
 			WillReturnResult(sqlmock.NewResult(2, 3))
 		mock.ExpectCommit()
+		mock.ExpectExec("RESET log_transaction_sample_rate").WillReturnResult(sqlmock.NewResult(0, 0))
 
 		mock.ExpectExec(wantedRoleCommentStmt).
 			WillReturnResult(sqlmock.NewResult(2, 3))
@@ -282,14 +276,11 @@ var _ = Describe("Postgres RoleManager implementation test", func() {
 		db, mock, err := sqlmock.New(sqlmock.QueryMatcherOption(sqlmock.QueryMatcherEqual))
 		Expect(err).ToNot(HaveOccurred())
 
-		mock.ExpectBegin()
-		mock.ExpectExec(wantedLogStatementSuppressionStmt).
-			WillReturnResult(sqlmock.NewResult(0, 1))
-		mock.ExpectExec(wantedLogPreventionStmt).
-			WillReturnResult(sqlmock.NewResult(0, 1))
+		expectSuppressedLogging(mock)
 		mock.ExpectExec(wantedRoleWithoutValidUntilExpectedCrtStmt).
 			WillReturnResult(sqlmock.NewResult(2, 3))
 		mock.ExpectCommit()
+		mock.ExpectExec("RESET log_transaction_sample_rate").WillReturnResult(sqlmock.NewResult(0, 0))
 
 		mock.ExpectExec(wantedRoleCommentStmt).
 			WillReturnResult(sqlmock.NewResult(2, 3))
@@ -306,15 +297,12 @@ var _ = Describe("Postgres RoleManager implementation test", func() {
 		db, mock, err := sqlmock.New(sqlmock.QueryMatcherOption(sqlmock.QueryMatcherEqual))
 		Expect(err).ToNot(HaveOccurred())
 
-		mock.ExpectBegin()
-		mock.ExpectExec(wantedLogStatementSuppressionStmt).
-			WillReturnResult(sqlmock.NewResult(0, 1))
-		mock.ExpectExec(wantedLogPreventionStmt).
-			WillReturnResult(sqlmock.NewResult(0, 1))
+		expectSuppressedLogging(mock)
 		dbError := errors.New("kaboom")
 		mock.ExpectExec(wantedRoleWithPassExpectedCrtStmt).
 			WillReturnError(dbError)
 		mock.ExpectRollback()
+		mock.ExpectExec("RESET log_transaction_sample_rate").WillReturnResult(sqlmock.NewResult(0, 0))
 
 		dbRole := roleConfigurationAdapter{RoleConfiguration: wantedRoleWithPass}.toDatabaseRole()
 		// In this unit test we are not testing the retrieval of secrets, so let's
@@ -387,14 +375,11 @@ var _ = Describe("Postgres RoleManager implementation test", func() {
 		db, mock, err := sqlmock.New(sqlmock.QueryMatcherOption(sqlmock.QueryMatcherEqual))
 		Expect(err).ToNot(HaveOccurred())
 
-		mock.ExpectBegin()
-		mock.ExpectExec(wantedLogStatementSuppressionStmt).
-			WillReturnResult(sqlmock.NewResult(0, 1))
-		mock.ExpectExec(wantedLogPreventionStmt).
-			WillReturnResult(sqlmock.NewResult(0, 1))
+		expectSuppressedLogging(mock)
 		mock.ExpectExec(wantedRoleExpectedAltWithPasswordStmt).
 			WillReturnResult(sqlmock.NewResult(2, 3))
 		mock.ExpectCommit()
+		mock.ExpectExec("RESET log_transaction_sample_rate").WillReturnResult(sqlmock.NewResult(0, 0))
 
 		dbRole := roleConfigurationAdapter{RoleConfiguration: wantedRoleWithPass}.toDatabaseRole()
 		dbRole.password = sql.NullString{Valid: true, String: "myPassword"}
@@ -405,15 +390,12 @@ var _ = Describe("Postgres RoleManager implementation test", func() {
 		db, mock, err := sqlmock.New(sqlmock.QueryMatcherOption(sqlmock.QueryMatcherEqual))
 		Expect(err).ToNot(HaveOccurred())
 
-		mock.ExpectBegin()
-		mock.ExpectExec(wantedLogStatementSuppressionStmt).
-			WillReturnResult(sqlmock.NewResult(0, 1))
-		mock.ExpectExec(wantedLogPreventionStmt).
-			WillReturnResult(sqlmock.NewResult(0, 1))
+		expectSuppressedLogging(mock)
 		dbError := errors.New("kaboom")
 		mock.ExpectExec(wantedRoleExpectedAltWithPasswordStmt).
 			WillReturnError(dbError)
 		mock.ExpectRollback()
+		mock.ExpectExec("RESET log_transaction_sample_rate").WillReturnResult(sqlmock.NewResult(0, 0))
 
 		dbRole := roleConfigurationAdapter{RoleConfiguration: wantedRoleWithPass}.toDatabaseRole()
 		dbRole.password = sql.NullString{Valid: true, String: "myPassword"}
@@ -619,3 +601,22 @@ var _ = Describe("Postgres RoleManager implementation test", func() {
 		Expect(transID).To(BeEquivalentTo(1321))
 	})
 })
+
+// expectSuppressedLogging expects the statements that ExecWithSuppressedLogging
+// runs before the statement it protects
+func expectSuppressedLogging(mock sqlmock.Sqlmock) {
+	mock.ExpectExec("SET log_transaction_sample_rate = 0").WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectBegin()
+	for _, setting := range []string{
+		"SET LOCAL log_statement = 'none'",
+		"SET LOCAL log_min_error_statement = 'PANIC'",
+		"SET LOCAL log_min_duration_statement = -1",
+		"SET LOCAL log_min_duration_sample = -1",
+		"SET LOCAL debug_print_parse = off",
+		"SET LOCAL debug_print_rewritten = off",
+		"SELECT pg_catalog.set_config('debug_print_raw_parse', 'off', true) " +
+			"FROM pg_catalog.pg_settings WHERE name = 'debug_print_raw_parse'",
+	} {
+		mock.ExpectExec(setting).WillReturnResult(sqlmock.NewResult(0, 0))
+	}
+}

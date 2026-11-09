@@ -189,10 +189,15 @@ in some `postgres` logs, as mentioned in the [PostgreSQL documentation](https://
 > The password will be transmitted to the server in cleartext, and it might
 > also be logged in the client's command history or the server log
 
-CloudNativePG adds a safety layer by temporarily suppressing both statement
-logging (`log_statement`) and error statement logging
-(`log_min_error_statement`) for any CREATE or ALTER operation on a role with
-password, thus preventing leakage in both success and failure scenarios.
+CloudNativePG adds a safety layer by executing any CREATE or ALTER operation on
+a role with password inside a transaction that temporarily suppresses statement
+logging (`log_statement`), error statement logging (`log_min_error_statement`),
+duration and sampled statement logging (`log_min_duration_statement`,
+`log_min_duration_sample`, `log_transaction_sample_rate`) and parse tree
+logging (`debug_print_parse`, `debug_print_rewritten` and, on PostgreSQL 19,
+`debug_print_raw_parse`), preventing leakage to the PostgreSQL log in both
+success and failure scenarios.
+
 The Status section of the cluster does not print the query statement for any
 managed role operation.
 
