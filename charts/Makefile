@@ -1,9 +1,9 @@
 SHELL := /bin/bash
 
 CHART_NAME := cloudnative-pg
-GITHUB_REPOSITORY ?= xataio/xata-cnpg
-# OCI repository names must be lowercase. GitHub keeps the owner's case (`ClickHouse`).
-CHART_REGISTRY ?= oci://ghcr.io/$(shell echo '$(GITHUB_REPOSITORY)' | tr '[:upper:]' '[:lower:]')/charts
+CHART_REGISTRY ?= oci://ghcr.io/xataio/xata-cnpg/charts
+# helm push names the registry repository after the name in Chart.yaml.
+CHART_PUBLISH_NAME ?= $(CHART_NAME)
 
 GIT_COMMIT_FULL := $(shell git rev-parse HEAD)
 GIT_COMMIT_SHORT := g$(shell printf '%.7s' $(GIT_COMMIT_FULL))
@@ -42,16 +42,20 @@ inject-tags:
 # Version the chart with git commit
 version-chart:
 	@echo "Setting $(CHART_NAME) version to 0.0.0-$(VERSION)"
-	yq eval '.version = "0.0.0-$(VERSION)" | .appVersion = "$(VERSION)"' -i $(CHART_NAME)/Chart.yaml
+	yq eval '.name = "$(CHART_PUBLISH_NAME)" | .version = "0.0.0-$(VERSION)" | .appVersion = "$(VERSION)"' -i $(CHART_NAME)/Chart.yaml
+# Resource names derive from the chart name, so a renamed chart would rename the Deployment.
+ifneq ($(CHART_PUBLISH_NAME),$(CHART_NAME))
+	yq eval '.nameOverride = "$(CHART_NAME)"' -i $(CHART_NAME)/values.yaml
+endif
 
 # Package and push chart
 push-chart: version-chart
 	@set -e; \
-	echo "Packaging $(CHART_NAME)"; \
+	echo "Packaging $(CHART_PUBLISH_NAME)"; \
 	helm package $(CHART_NAME); \
-	echo "Pushing $(CHART_NAME) to $(CHART_REGISTRY)"; \
-	helm push $(CHART_NAME)-0.0.0-$(VERSION).tgz $(CHART_REGISTRY); \
-	rm -f $(CHART_NAME)-0.0.0-$(VERSION).tgz
+	echo "Pushing $(CHART_PUBLISH_NAME) to $(CHART_REGISTRY)"; \
+	helm push $(CHART_PUBLISH_NAME)-0.0.0-$(VERSION).tgz $(CHART_REGISTRY); \
+	rm -f $(CHART_PUBLISH_NAME)-0.0.0-$(VERSION).tgz
 
 # Push chart (run `make update-crds` locally if CRDs changed)
 push-charts: push-chart
