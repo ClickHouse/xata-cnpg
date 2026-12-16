@@ -274,6 +274,7 @@ func (r *InstanceReconciler) Reconcile(
 		if apierrors.IsConflict(err) || errors.Is(err, controller.ErrNextLoop) {
 			return reconcile.Result{RequeueAfter: time.Second}, nil
 		}
+		return reconcile.Result{}, err
 	}
 
 	restarted, err := r.reconcileOldPrimary(ctx, cluster)
