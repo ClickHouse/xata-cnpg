@@ -656,6 +656,81 @@ jobs:
           )
           cosign sign --yes ${images}
 
+      # XATA: Registry logins and image copies through the "Copy to other registries" step.
+      - name: Install regctl
+        if: env.PUSH == 'true'
+        uses: regclient/actions/regctl-installer@dd58ad94f76adb73d8ac1bf75ed25f01545d5b32 # v0.2.0
+
+      - name: Setup AWS credentials
+        if: env.PUSH == 'true'
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6
+        with:
+          role-to-assume: arn:aws:iam::390402546598:role/xata-gh-image-push
+          aws-region: us-east-1
+
+      - name: Login to ECR
+        if: env.PUSH == 'true'
+        uses: aws-actions/amazon-ecr-login@4e2d8e39d7a39068ab482ed3757ebcfbe06f5e47 # v2
+        with:
+          registries: "390402546598"
+
+      - name: Authenticate to GCP
+        if: env.PUSH == 'true'
+        id: gcp
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          token_format: access_token
+          workload_identity_provider: ${{ vars.GAR_WIF_PROVIDER }}
+          service_account: ${{ vars.GAR_PUSH_SA }}
+
+      - name: Login to GAR
+        if: env.PUSH == 'true'
+        uses: docker/login-action@5e57cd118135c172c3672efd75eb46360885c0ef # v3
+        with:
+          registry: us-central1-docker.pkg.dev
+          username: oauth2accesstoken
+          password: ${{ steps.gcp.outputs.access_token }}
+
+      - name: Authenticate to Azure
+        if: env.PUSH == 'true'
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3
+        with:
+          client-id: ${{ vars.ACR_PUSH_CLIENT_ID }}
+          tenant-id: ${{ vars.ACR_TENANT_ID }}
+          subscription-id: ${{ vars.ACR_SUBSCRIPTION_ID }}
+
+      - name: Login to ACR
+        if: env.PUSH == 'true'
+        run: az acr login --name xataio
+
+      - name: Setup ClickHouse AWS credentials
+        if: env.PUSH == 'true'
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6
+        with:
+          role-to-assume: arn:aws:iam::609927696493:role/deployment-deployment-ecr-admin-xata-cnpg-role
+          aws-region: us-west-2
+
+      - name: Login to ClickHouse ECR
+        if: env.PUSH == 'true'
+        uses: aws-actions/amazon-ecr-login@4e2d8e39d7a39068ab482ed3757ebcfbe06f5e47 # v2
+        with:
+          registries: "609927696493"
+
+      - name: Copy to other registries
+        if: env.PUSH == 'true'
+        env:
+          SOURCE: ${{ env.REGISTRY }}/${{ env.REPO }}/cloudnative-pg:${{ env.IMAGE_TAG }}
+          TAG: ${{ env.IMAGE_TAG }}
+        run: |
+          for image in \
+            390402546598.dkr.ecr.us-east-1.amazonaws.com/cloudnative-pg \
+            us-central1-docker.pkg.dev/xata-gcp-shared-services/xata/cloudnative-pg \
+            xataio.azurecr.io/cloudnative-pg \
+            609927696493.dkr.ecr.us-west-2.amazonaws.com/xata-cnpg/cloudnative-pg
+          do
+            regctl image copy "${SOURCE}" "${image}:${TAG}"
+          done
+
       - name: Generate operator manifest
         if: env.PUSH == 'true'
         env:
@@ -678,17 +753,26 @@ jobs:
             --reproducible
 
       # XATA: Keep chart publication after the image build and manifest push.
+      # Charts stay in the xataio org's GHCR, which this repo's GITHUB_TOKEN cannot write.
       - name: Login to GHCR (Helm)
         if: env.PUSH == 'true'
         run: |
-          echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login ghcr.io -u ${{ github.actor }} --password-stdin
+          echo "${{ secrets.XATAIO_GHCR_RW_TOKEN }}" | helm registry login ghcr.io -u ${{ github.actor }} --password-stdin
 
       - name: Push Helm chart
         if: env.PUSH == 'true'
         working-directory: charts
         run: |
-          make inject-tags IMAGE="${{ env.REGISTRY }}/${{ env.REPO }}/cloudnative-pg" TAG="${{ env.IMAGE_TAG }}"
+          make inject-tags IMAGE="390402546598.dkr.ecr.us-east-1.amazonaws.com/cloudnative-pg" TAG="${{ env.IMAGE_TAG }}"
           make push-charts VERSION="${{ env.IMAGE_TAG }}"
+
+      - name: Push Helm chart to ClickHouse ECR
+        if: env.PUSH == 'true'
+        working-directory: charts
+        run: |
+          make inject-tags IMAGE="609927696493.dkr.ecr.us-west-2.amazonaws.com/xata-cnpg/cloudnative-pg" TAG="${{ env.IMAGE_TAG }}"
+          # ClickHouse Argo CD pulls with its ECR credential only for charts directly under helm/.
+          make push-charts CHART_REGISTRY=oci://609927696493.dkr.ecr.us-west-2.amazonaws.com/helm CHART_PUBLISH_NAME=xata-cnpg-cloudnative-pg VERSION="${{ env.IMAGE_TAG }}"
 
   # XATA: Use the auto-deploy action when the merged PR has the auto-deploy label.
   detect-deploy-action:
