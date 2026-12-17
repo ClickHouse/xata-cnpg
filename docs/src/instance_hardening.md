@@ -23,6 +23,10 @@ do not replace it.
 | --- | --- | --- | --- |
 | `no-dumpable` | Instance manager (PID 1) | Other processes with the same user ID cannot read the memory, environment or file descriptors of the instance manager, and cannot attach a debugger to it. | None. |
 | `mdwe` | PostgreSQL process tree | Memory cannot be writable and executable at the same time, and cannot become executable after its creation. Disables the LLVM JIT. | Linux 6.3 or later. |
+| `landlock` | PostgreSQL process tree | Limits reads and writes to the paths that the instance needs. The ServiceAccount token is not one of them. Moves the instance manager binary to `/controller/bin/manager`. | Landlock ABI 2 (Linux 5.19) or later. |
+| `landlock-exec` | PostgreSQL process tree | Limits program execution to the directories of the image and the instance manager binary. | Landlock ABI 1 (Linux 5.13) or later. Moves the instance manager binary, as `landlock` does. |
+| `landlock-net` | PostgreSQL process tree | Limits TCP `bind` to the PostgreSQL port, and optionally TCP `connect` to a list of ports. | Landlock ABI 4 (Linux 6.7) or later. Use together with `seccomp`. |
+| `landlock-scope` | PostgreSQL process tree | Denies signals and abstract UNIX socket connections to processes outside the PostgreSQL process tree, such as the instance manager. | Landlock ABI 6 (Linux 6.12) or later. |
 | `seccomp` | PostgreSQL process tree | Denies a list of system calls, socket types and executable shared memory, on top of the seccomp profile of the container. | `amd64` or `arm64`. No `io_uring` I/O method. |
 | `seccomp-log` | PostgreSQL process tree | Same filters as `seccomp` in audit mode: the kernel logs each call that `seccomp` would deny, and allows it. | `amd64` or `arm64`. Cannot be combined with `seccomp`. |
 
@@ -63,18 +67,29 @@ spec:
     size: 1Gi
 ```
 
-When the audit log shows no denials that matter for your workload, enable all
-the restrictions:
+When the audit log shows no denials that matter for your workload, enable the
+restrictions that do not depend on paths or ports:
 
 ```yaml
 data:
   CNPG_INSTANCE_HARDENING: "no-dumpable,mdwe,seccomp"
 ```
 
+Then add the Landlock features. With `landlock-net`, list the TCP ports that
+PostgreSQL and the programs that it runs connect to in
+`CNPG_INSTANCE_HARDENING_TCP_CONNECT`, in the same ConfigMap:
+
+```yaml
+data:
+  CNPG_INSTANCE_HARDENING: "no-dumpable,mdwe,landlock,landlock-exec,landlock-net,landlock-scope,seccomp"
+  CNPG_INSTANCE_HARDENING_TCP_CONNECT: "5432,8010,443"
+```
+
 The order of the names in the list does not matter. Spaces around the names and
 duplicate names are ignored. An unknown name, or `seccomp` together with
 `seccomp-log`, is an error: the instance manager does not start, and the Pod
-does not become ready.
+does not become ready. An invalid port in `CNPG_INSTANCE_HARDENING_TCP_CONNECT`
+stops PostgreSQL from starting.
 
 !!! Important
     A feature that cannot be applied stops PostgreSQL from starting. Check
@@ -89,9 +104,9 @@ The instance manager runs as PID 1 of the `postgres` container. With
 For the features that apply to the PostgreSQL process tree, the instance
 manager starts PostgreSQL through a launcher: a hidden subcommand of its own
 binary, `manager instance harden-exec`. The launcher applies the features to
-itself in a fixed order, `mdwe` first and then the seccomp filters, and then
-replaces itself with `postgres`. The launcher shows up in the process list of
-the Pod only for an instant.
+itself in a fixed order, `mdwe` first, then the Landlock rules, then the
+seccomp filters, and then replaces itself with `postgres`. The launcher shows
+up in the process list of the Pod only for an instant.
 
 The kernel keeps these restrictions across `fork` and `execve`, and no process
 can remove them. Every process descended from the postmaster runs with them:
@@ -102,6 +117,11 @@ can remove them. Every process descended from the postmaster runs with them:
   commands,
 - programs that a session starts, for example with `COPY ... PROGRAM` or
   through a procedural language that is not trusted.
+
+pgBackRest runs inside the restricted tree when it archives or restores WAL,
+so the Landlock rules keep its configuration in `/controller/pgbackrest`,
+which holds the object store credentials, and the workload identity token
+files readable. Instance hardening cannot hide them from a PostgreSQL backend.
 
 If a feature cannot be applied, the launcher exits with an error that names the
 feature, and PostgreSQL does not start. The launcher never starts PostgreSQL
@@ -124,10 +144,13 @@ Instance hardening does not apply to:
 
 After an [in-place update of the instance manager](installation_upgrade.md#in-place-updates-of-the-instance-manager),
 the running postmaster keeps the restrictions that it started with. The new
-instance manager applies `no-dumpable` to itself again. A different list of
-features applies to PostgreSQL only after PostgreSQL restarts, and a changed
-value of the variable reaches the instance manager only when the container
-restarts, for example when the Pod is recreated.
+instance manager applies `no-dumpable` to itself again. With `landlock` or
+`landlock-exec`, the update replaces `/controller/bin/manager`, the target of
+the `/controller/manager` link, so the running tree can execute the new
+binary. A different list of features applies to PostgreSQL only after
+PostgreSQL restarts, and a changed value of the variable reaches the instance
+manager only when the container restarts, for example when the Pod is
+recreated.
 
 ## `no-dumpable`
 
@@ -191,10 +214,115 @@ extensions load as usual. Code generated at run time does not:
   shared memory. The `seccomp` feature denies the anonymous and System V
   variants, so use `mdwe` together with `seccomp`,
 - a process from mapping as executable a file that it wrote itself,
-- writes through `/proc/self/mem`.
+- writes through `/proc/self/mem`. The `landlock` feature denies them.
 
-These cases need a Linux security module profile, such as AppArmor or SELinux,
-and volumes mounted with `noexec`.
+The first case needs a Linux security module profile, such as AppArmor or
+SELinux, or volumes mounted with `noexec`.
+
+## Landlock
+
+[Landlock](https://docs.kernel.org/userspace-api/landlock.html) is a Linux
+security module that an unprivileged process applies to itself. The launcher
+creates one Landlock domain for each Landlock feature, and every process of the
+tree inherits them. The domains stack, and an operation must pass all of
+them. Landlock needs no profile on the node, but the kernel must
+have Landlock enabled: `/sys/kernel/security/lsm` must contain `landlock`.
+
+Each feature needs a minimum Landlock ABI version. On a kernel without Landlock,
+or with an older ABI, the launcher fails with an error that names the feature
+and the ABI, and PostgreSQL does not start. On a newer ABI than the minimum, a
+feature uses the newer rights that it knows of:
+
+| Landlock ABI | Linux | Adds |
+| --- | --- | --- |
+| 3 | 6.2 | `landlock` restricts `truncate`. |
+| 5 | 6.10 | `landlock` restricts `ioctl` on device files, except `/dev/null`. |
+| 7 | 6.15 | The kernel audits each denial. See [Denials](#denials). |
+
+The Landlock features set `no_new_privs`, as `seccomp` does.
+
+## `landlock`
+
+The tree can read and write only the paths in this table. Any other access
+fails with `EACCES` ("Permission denied").
+
+| Access | Paths |
+| --- | --- |
+| Read | `/usr`, `/bin`, `/sbin`, `/lib`, `/lib64`, `/opt`, `/etc`, `/sys`, `/proc`, `/plugins`, `/extensions`, `/projected`, `/controller/certificates`, `/controller/pgbackrest`, `/controller/external`, `/controller/bin`, and the directories of the files in `AWS_WEB_IDENTITY_TOKEN_FILE` and `AZURE_FEDERATED_TOKEN_FILE` |
+| Read and write | `/var/lib/postgresql`, `/dev/shm`, `/controller/run`, `/controller/tmp`, `/controller/wal-archive-spool`, `/controller/wal-restore-spool` |
+| Read and write existing files | `/dev`, `/controller/log` |
+
+The Pod mounts one scratch volume at `/run`, `/tmp` and `/controller`, and the
+ServiceAccount token is in `/run/secrets/kubernetes.io/serviceaccount`. A
+Landlock rule covers everything below its directory, so no rule names one of
+these three directories. The tree cannot read the token, and cannot write to
+`/tmp`, `/run` and `/controller` themselves. If a token file of the
+environment is in a directory that also holds the ServiceAccount token,
+PostgreSQL does not start.
+
+A rule cannot name a missing path. The launcher creates the directories under
+`/controller` that the instance manager creates only after PostgreSQL starts,
+and skips other missing paths, such as `/lib64` on `arm64`.
+
+`archive_command` and `restore_command` execute the instance manager. A rule
+on the file would not survive an
+[in-place update of the instance manager](installation_upgrade.md#in-place-updates-of-the-instance-manager),
+which replaces the file. The instance manager therefore moves its binary to
+`/controller/bin/manager` when it starts, and makes `/controller/manager` a
+symbolic link to it. A node policy that allows programs by their resolved path,
+for example an exec allowlist of a runtime security agent, must allow
+`/controller/bin/manager`.
+
+Side effects:
+
+- `/proc` is read-only, because a write right would also cover
+  `/proc/self/mem`. The children of the postmaster keep its OOM score
+  adjustment: the instance manager does not set `PG_OOM_ADJUST_FILE`.
+- Extensions and programs that write outside the table fail, for example to
+  `/tmp` or to the home directory of the user.
+- A Landlock domain denies `ptrace` access to processes outside it, such as
+  the instance manager.
+
+## `landlock-exec`
+
+The tree can execute programs only from `/usr`, `/bin`, `/sbin`, `/lib`,
+`/lib64`, `/opt` and `/controller/bin`. A program written to the data volume,
+to `/dev/shm` or to the scratch volume fails to start with `EACCES`.
+
+The feature does not check memory mappings. A shared library on the data volume
+still loads, and the dynamic loader can still run a program that it gets as an
+argument.
+
+## `landlock-net`
+
+The tree can bind TCP sockets only to port 5432. When
+`CNPG_INSTANCE_HARDENING_TCP_CONNECT` holds a comma-separated list of ports,
+the tree can connect TCP sockets only to these ports. Without the list,
+`connect` is not restricted. A denied `bind` or `connect` fails with `EACCES`.
+
+The list must include every port that the tree connects to:
+
+- 5432, for replicas that stream from the primary,
+- 8010, the local web server of the instance manager, which `wal-archive` and
+  `wal-restore` use,
+- the ports of the object store and of pgBackRest, such as 443 and 8432,
+- the ports of foreign servers of `postgres_fdw`, `dblink` and similar
+  extensions.
+
+Limits:
+
+- The rules apply to ports, not to addresses. Use a Kubernetes network policy
+  for rules by address.
+- UDP is not covered.
+- Landlock does not restrict Multipath TCP sockets. The `seccomp` feature denies
+  them, so enable both.
+
+## `landlock-scope`
+
+The tree can send signals and connect to abstract UNIX sockets only inside the
+tree. `kill` of the instance manager fails with `EPERM` ("Operation not
+permitted"). The instance manager can still signal PostgreSQL, and the
+postmaster can still signal its children.
 
 ## `seccomp`
 
@@ -264,6 +392,8 @@ both modes.
 | `seccomp`: memory rule | `EACCES`, "Permission denied" | `type=SECCOMP`, `code=0x50000` |
 | `seccomp`: non-native ABI | `ENOSYS`, "Function not implemented" | `type=SECCOMP`, `code=0x50000` |
 | `seccomp-log` | None, the call proceeds | `type=SECCOMP`, `code=0x7ffc0000` |
+| `landlock`, `landlock-exec`, `landlock-net` | `EACCES`, "Permission denied" | `type=LANDLOCK_ACCESS`, with Landlock ABI 7 |
+| `landlock-scope` | `EPERM`, "Operation not permitted" | `type=LANDLOCK_ACCESS`, with Landlock ABI 7 |
 | `mdwe` | `EACCES`, "Permission denied" | None |
 | `no-dumpable` | `EACCES` or `EPERM` on `/proc/1` files and `ptrace` | None |
 
@@ -283,6 +413,11 @@ to a container with the tools of the node's container runtime, or use a node
 agent that does it for you. To translate the system call number, run
 `ausyscall x86_64 319` or `scmp_sys_resolver -a x86_64 319` (here,
 `memfd_create`).
+
+A `LANDLOCK_ACCESS` record names the denied right in its `blockers` field, for
+example `fs.read_file` or `net.connect_tcp`, and the path or the port. A
+`LANDLOCK_DOMAIN` record describes the domain. On a kernel with an older ABI,
+Landlock denials leave no record.
 
 Records depend on the configuration of the node: the kernel setting
 `kernel.seccomp.actions_logged` must contain `errno` and `log`, as it does by
@@ -310,16 +445,31 @@ which lists the applied features, confirms it.
 With `no-dumpable`, `ls -l /proc/1/environ` in the `postgres` container shows
 `root` as the owner, and `cat /proc/1/environ` fails with "Permission denied".
 
+With `landlock` or `landlock-exec`, `ls -l /controller/manager` shows a link to
+`/controller/bin/manager`. With `landlock`, this query fails with "Permission
+denied" when a superuser runs it:
+
+```sql
+SELECT pg_read_file('/var/run/secrets/kubernetes.io/serviceaccount/token');
+```
+
 ## Roll out
 
 1. Check the kernels of all the nodes that can run an instance Pod: Linux 6.3
-   or later for `mdwe`, and `amd64` or `arm64` for `seccomp`.
-2. Enable `no-dumpable,seccomp-log` on a test cluster.
-3. Exercise the cluster: connections, the extensions and procedural languages
+   or later for `mdwe`, and `amd64` or `arm64` for `seccomp`. For the Landlock
+   features, check that `/sys/kernel/security/lsm` contains `landlock` and
+   that the ABI is high enough. Landlock ABI 7 or later gives audit records.
+2. Before you enable `landlock` or `landlock-exec`, allow
+   `/controller/bin/manager` in any exec allowlist on the nodes.
+3. Enable `no-dumpable,seccomp-log` on a test cluster.
+4. Exercise the cluster: connections, the extensions and procedural languages
    in use, replicas, backups, WAL archiving, failover and switchover, and
    recovery.
-4. Review the audit records of the nodes for the PostgreSQL processes.
-5. Switch to `no-dumpable,mdwe,seccomp` and repeat the tests.
+5. Review the audit records of the nodes for the PostgreSQL processes.
+6. Switch to `no-dumpable,mdwe,seccomp` and repeat the tests.
+7. Add the Landlock features and the port list, and repeat the tests. Look for
+   "Permission denied" in the PostgreSQL log, and for `LANDLOCK_ACCESS` audit
+   records.
 
 ## Troubleshooting
 
@@ -327,13 +477,19 @@ The Pod crash-loops after you enable instance hardening
 :   Read the log of the instance manager, for example with
     `kubectl logs cluster-example-1 -c postgres`. The error names the cause:
     an unknown feature name, `seccomp` together with `seccomp-log`, a kernel
-    older than 6.3 with `mdwe`, or an unsupported architecture with
-    `seccomp`.
+    older than 6.3 with `mdwe`, an unsupported architecture with `seccomp`,
+    a kernel without Landlock or with an older Landlock ABI, or an invalid
+    port list.
 
 An extension or a command fails with "Operation not permitted" or "Permission denied"
 :   Switch to `seccomp-log` and look for the audit record of the process. It
     names the system call. If there is no record and `mdwe` is on, the
     extension probably needs executable memory that it generates at run time.
+
+An extension, a backup or WAL archiving fails with "Permission denied" on a path or a connection
+:   With Landlock ABI 7, the `LANDLOCK_ACCESS` audit record names the path or
+    the port. A path outside the table of [`landlock`](#landlock) needs a
+    different location. A port must be in `CNPG_INSTANCE_HARDENING_TCP_CONNECT`.
 
 PostgreSQL 18 does not start with `io_method = io_uring`
 :   `seccomp` denies `io_uring`. Set `io_method` to `worker` or `sync`.
@@ -351,9 +507,11 @@ the operator does not detect the change: run
 
 - **Pod `seccompProfile`**: the runtime profile stays in force. `seccomp` adds
   restrictions on top of it, as described above.
-- **AppArmor and SELinux**: complementary. Access to files, programs and the
-  network by path belongs in a Linux security module profile. Instance
-  hardening covers restrictions that such a profile cannot express, and holds
-  on nodes without one.
+- **AppArmor and SELinux**: complementary. The Landlock features restrict
+  files, programs and ports for the whole PostgreSQL process tree with one
+  set of rules, and need no profile on the node. A profile can give each
+  program its own rules, can check executable memory mappings, and also
+  covers processes outside the tree. The other features cover restrictions
+  that such a profile cannot express.
 - **JIT**: `mdwe` disables the LLVM JIT of PostgreSQL. The other features do
   not affect it.

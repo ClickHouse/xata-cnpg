@@ -256,6 +256,7 @@ LLVM
 LPV
 LSN
 LTS
+Landlock
 LastBackupFailed
 LastBackupSucceeded
 LastFailedArchiveTime
@@ -546,6 +547,7 @@ TopologyKey
 TopologySpreadConstraint
 TopologySpreadConstraints
 TypedLocalObjectReference
+UDP
 UI
 UID
 URIs
@@ -604,6 +606,7 @@ allocator
 allowConnections
 allowPrivilegeEscalation
 allowVolumeExpansion
+allowlist
 alm
 amd
 angus
@@ -1011,6 +1014,7 @@ labelName
 labelSelector
 labelValue
 labelling
+landlock
 largeobject
 lastCheckTime
 lastFailedBackup
