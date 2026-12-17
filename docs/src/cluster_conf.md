@@ -148,7 +148,8 @@ The operator doesn't allow setting the following environment variables:
   with `PGBACKREST_`)
 
 These rules apply to the `env` stanza. A ConfigMap or secret referenced by
-`envFrom` can set `CNPG_INSTANCE_HARDENING`, which enables
+`envFrom` can set `CNPG_INSTANCE_HARDENING` and
+`CNPG_INSTANCE_HARDENING_TCP_CONNECT`, which configure
 [instance hardening](instance_hardening.md).
 
 Any change in the `env` or in the `envFrom` section triggers a rolling

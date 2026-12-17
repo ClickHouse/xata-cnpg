@@ -398,7 +398,8 @@ securityContext:
 In addition to the seccomp profile of the container, CloudNativePG can apply
 opt-in kernel restrictions to the instance manager and to the PostgreSQL
 process tree: a system call deny-list that stacks on the runtime profile,
-memory-deny-write-execute, and protection of the instance manager process.
+memory-deny-write-execute, Landlock rules for files, program execution, TCP
+ports and signals, and protection of the instance manager process.
 See [Instance hardening](instance_hardening.md).
 
 #### Customizing Security Contexts
