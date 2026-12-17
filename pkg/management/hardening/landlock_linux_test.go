@@ -20,9 +20,11 @@ SPDX-License-Identifier: Apache-2.0
 package hardening
 
 import (
+	"net"
 	"os"
 	"os/exec"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -107,6 +109,15 @@ var landlockProbes = map[string]func() string{
 	"write_data":        func() string { return createResult(dataDir) },
 	"exec_image":        func() string { return errName(exec.Command("/usr/bin/true").Run()) },
 	"exec_data":         func() string { return errName(exec.Command(dataProgram).Run()) },
+	"bind_any":          func() string { return tcpResult(unix.Bind, 0) },
+	"connect_closed":    func() string { return tcpResult(unix.Connect, 1) },
+	"connect_listed": func() string {
+		port, err := strconv.Atoi(os.Getenv(TCPConnectEnvVar))
+		if err != nil {
+			return "unset"
+		}
+		return tcpResult(unix.Connect, port)
+	},
 	"proc_self_mem": func() string {
 		f, err := os.OpenFile("/proc/self/mem", os.O_RDWR, 0)
 		if err == nil {
@@ -138,6 +149,17 @@ func createResult(dir string) string {
 		_ = os.Remove(f.Name()) //nolint:gosec // the file it created
 	}
 	return errName(err)
+}
+
+// tcpResult calls bind or connect on a TCP socket with a loopback address
+// and port, and returns the result.
+func tcpResult(call func(int, unix.Sockaddr) error, port int) string {
+	fd, err := unix.Socket(unix.AF_INET, unix.SOCK_STREAM, 0)
+	if err != nil {
+		return errName(err)
+	}
+	defer func() { _ = unix.Close(fd) }()
+	return errName(call(fd, &unix.SockaddrInet4{Port: port, Addr: [4]byte{127, 0, 0, 1}}))
 }
 
 // skipWithoutLandlock skips the test when the kernel does not have Landlock
@@ -235,5 +257,46 @@ func TestExecLandlockExec(t *testing.T) {
 		"no_new_privs": "1",
 		"exec_image":   "ok",
 		"exec_data":    "EACCES",
+	})
+}
+
+func TestTCPConnectPorts(t *testing.T) {
+	ports, err := tcpConnectPorts(" 5432, 443,,8010,")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []uint16{5432, 443, 8010}; !slices.Equal(ports, want) {
+		t.Errorf("got %v, want %v", ports, want)
+	}
+	for _, list := range []string{"http", "70000", "-1"} {
+		if _, err := tcpConnectPorts(list); err == nil {
+			t.Errorf("tcpConnectPorts(%q) returned no error", list)
+		}
+	}
+}
+
+func TestExecLandlockNet(t *testing.T) {
+	skipWithoutLandlock(t, 4)
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = listener.Close() }()
+	port := strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)
+
+	expect(t, runHelper(t, Features{LandlockNet}, ""), map[string]string{
+		"bind_any":       "EACCES",
+		"connect_closed": "ECONNREFUSED",
+	})
+	t.Setenv(TCPConnectEnvVar, port)
+	expect(t, runHelper(t, nil, ""), map[string]string{
+		"bind_any":       "ok",
+		"connect_closed": "ECONNREFUSED",
+		"connect_listed": "ok",
+	})
+	expect(t, runHelper(t, Features{LandlockNet}, ""), map[string]string{
+		"bind_any":       "EACCES",
+		"connect_closed": "EACCES",
+		"connect_listed": "ok",
 	})
 }

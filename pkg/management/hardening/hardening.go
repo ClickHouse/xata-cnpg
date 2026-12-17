@@ -33,6 +33,11 @@ import (
 // the features to enable.
 const EnvVar = "CNPG_INSTANCE_HARDENING"
 
+// TCPConnectEnvVar is the environment variable that holds a comma-separated
+// list of the TCP ports that the PostgreSQL process tree can connect to with
+// [LandlockNet]. When it is empty, only bind is restricted.
+const TCPConnectEnvVar = "CNPG_INSTANCE_HARDENING_TCP_CONNECT"
+
 // A Feature is one restriction.
 type Feature string
 
@@ -56,6 +61,12 @@ const (
 	// (Linux 5.13).
 	LandlockExec Feature = "landlock-exec"
 
+	// LandlockNet limits TCP bind in the PostgreSQL process tree to the
+	// PostgreSQL port, and TCP connect to the ports of [TCPConnectEnvVar].
+	// It needs Landlock ABI 4 (Linux 6.7). Landlock does not see Multipath
+	// TCP sockets, which [Seccomp] denies.
+	LandlockNet Feature = "landlock-net"
+
 	// SeccompLog runs [Seccomp] in audit mode. The kernel logs matching
 	// system calls and allows them.
 	SeccompLog Feature = "seccomp-log"
@@ -70,6 +81,7 @@ var features = [...]Feature{
 	MDWE,
 	Landlock,
 	LandlockExec,
+	LandlockNet,
 	SeccompLog,
 	Seccomp,
 }

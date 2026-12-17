@@ -25,6 +25,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/landlock-lsm/go-landlock/landlock"
@@ -228,4 +229,44 @@ func applyLandlockExec() error {
 		landlock.PathAccess(accessExecute, imageDirs...).IgnoreIfMissing(),
 		landlock.PathAccess(accessExecute, managerDir),
 	)
+}
+
+// tcpConnectPorts reads the port list of [TCPConnectEnvVar].
+func tcpConnectPorts(list string) ([]uint16, error) {
+	var ports []uint16
+	for field := range strings.SplitSeq(list, ",") {
+		field = strings.TrimSpace(field)
+		if field == "" {
+			continue
+		}
+		port, err := strconv.ParseUint(field, 10, 16)
+		if err != nil {
+			return nil, fmt.Errorf("invalid port in %s: %w", TCPConnectEnvVar, err)
+		}
+		ports = append(ports, uint16(port))
+	}
+	return ports, nil
+}
+
+// applyLandlockNet limits TCP bind to the PostgreSQL port and, with a port
+// list in [TCPConnectEnvVar], TCP connect to the listed ports.
+func applyLandlockNet() error {
+	if err := requireLandlockABI(4); err != nil {
+		return err
+	}
+	ports, err := tcpConnectPorts(os.Getenv(TCPConnectEnvVar))
+	if err != nil {
+		return err
+	}
+
+	handled := landlock.AccessNetSet(llsys.AccessNetBindTCP)
+	rules := []landlock.Rule{landlock.BindTCP(postgres.ServerPort)}
+	if len(ports) > 0 {
+		handled |= landlock.AccessNetSet(llsys.AccessNetConnectTCP)
+		for _, port := range ports {
+			rules = append(rules, landlock.ConnectTCP(port))
+		}
+	}
+
+	return auditDenials(landlock.Config{HandledAccessNet: handled}).RestrictNet(rules...)
 }
