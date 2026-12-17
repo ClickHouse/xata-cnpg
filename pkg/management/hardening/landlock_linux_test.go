@@ -118,6 +118,15 @@ var landlockProbes = map[string]func() string{
 		}
 		return tcpResult(unix.Connect, port)
 	},
+	"signal_parent": func() string { return errName(unix.Kill(os.Getppid(), 0)) },
+	"abstract_parent": func() string {
+		fd, err := unix.Socket(unix.AF_UNIX, unix.SOCK_STREAM, 0)
+		if err != nil {
+			return errName(err)
+		}
+		defer func() { _ = unix.Close(fd) }()
+		return errName(unix.Connect(fd, &unix.SockaddrUnix{Name: abstractSocket(os.Getppid())}))
+	},
 	"proc_self_mem": func() string {
 		f, err := os.OpenFile("/proc/self/mem", os.O_RDWR, 0)
 		if err == nil {
@@ -160,6 +169,12 @@ func tcpResult(call func(int, unix.Sockaddr) error, port int) string {
 	}
 	defer func() { _ = unix.Close(fd) }()
 	return errName(call(fd, &unix.SockaddrInet4{Port: port, Addr: [4]byte{127, 0, 0, 1}}))
+}
+
+// abstractSocket returns the name of the abstract UNIX socket of the test
+// process with pid.
+func abstractSocket(pid int) string {
+	return "@hardening-test-" + strconv.Itoa(pid)
 }
 
 // skipWithoutLandlock skips the test when the kernel does not have Landlock
@@ -298,5 +313,23 @@ func TestExecLandlockNet(t *testing.T) {
 		"bind_any":       "EACCES",
 		"connect_closed": "EACCES",
 		"connect_listed": "ok",
+	})
+}
+
+// The probe process is a child of the test process, which is outside the
+// Landlock domain.
+func TestExecLandlockScope(t *testing.T) {
+	skipWithoutLandlock(t, 6)
+	listener, err := net.Listen("unix", abstractSocket(os.Getpid()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = listener.Close() }()
+
+	expect(t, runHelper(t, nil, ""), map[string]string{"signal_parent": "ok", "abstract_parent": "ok"})
+	expect(t, runHelper(t, Features{LandlockScope}, ""), map[string]string{
+		"no_new_privs":    "1",
+		"signal_parent":   "EPERM",
+		"abstract_parent": "EPERM",
 	})
 }

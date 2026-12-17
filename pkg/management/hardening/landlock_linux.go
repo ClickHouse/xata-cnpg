@@ -270,3 +270,13 @@ func applyLandlockNet() error {
 
 	return auditDenials(landlock.Config{HandledAccessNet: handled}).RestrictNet(rules...)
 }
+
+// applyLandlockScope denies signals and abstract UNIX socket connections to
+// processes outside the process tree.
+func applyLandlockScope() error {
+	if err := requireLandlockABI(6); err != nil {
+		return err
+	}
+	scoped := landlock.ScopedSet(llsys.ScopeSignal | llsys.ScopeAbstractUnixSocket)
+	return auditDenials(landlock.Config{Scoped: scoped}).RestrictScoped()
+}

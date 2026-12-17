@@ -41,8 +41,8 @@ func TestParse(t *testing.T) {
 		{in: "seccomp,mdwe", want: Features{MDWE, Seccomp}},
 		{in: "seccomp,seccomp-log", wantErr: true},
 		{
-			in:   "seccomp,landlock-net,landlock-exec,landlock,no-dumpable",
-			want: Features{NoDumpable, Landlock, LandlockExec, LandlockNet, Seccomp},
+			in:   "seccomp,landlock-scope,landlock-net,landlock-exec,landlock,no-dumpable",
+			want: Features{NoDumpable, Landlock, LandlockExec, LandlockNet, LandlockScope, Seccomp},
 		},
 	}
 	for _, tt := range tests {

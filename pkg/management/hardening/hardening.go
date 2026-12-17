@@ -67,6 +67,11 @@ const (
 	// TCP sockets, which [Seccomp] denies.
 	LandlockNet Feature = "landlock-net"
 
+	// LandlockScope denies signals and abstract UNIX socket connections
+	// from the PostgreSQL process tree to processes outside it, such as
+	// the instance manager. It needs Landlock ABI 6 (Linux 6.12).
+	LandlockScope Feature = "landlock-scope"
+
 	// SeccompLog runs [Seccomp] in audit mode. The kernel logs matching
 	// system calls and allows them.
 	SeccompLog Feature = "seccomp-log"
@@ -82,6 +87,7 @@ var features = [...]Feature{
 	Landlock,
 	LandlockExec,
 	LandlockNet,
+	LandlockScope,
 	SeccompLog,
 	Seccomp,
 }
