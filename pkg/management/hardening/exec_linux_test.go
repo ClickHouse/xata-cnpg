@@ -21,6 +21,7 @@ package hardening
 
 import (
 	"bufio"
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
@@ -41,6 +42,8 @@ const (
 	helperEnv         = "HARDENING_TEST_HELPER"
 	helperFeaturesEnv = "HARDENING_TEST_FEATURES"
 	helperFilterEnv   = "HARDENING_TEST_COREDUMP_FILTER"
+	// helperProgramEnv names a copy of the test binary for Exec to run.
+	helperProgramEnv = "HARDENING_TEST_PROGRAM"
 )
 
 // probes are the checks that the restricted helper process runs.
@@ -126,13 +129,15 @@ func TestHelperProcess(*testing.T) {
 		features, err := Parse(os.Getenv(helperFeaturesEnv))
 		if err == nil {
 			_ = os.Setenv(helperEnv, "probe")
-			err = Exec(features, os.Getenv(helperFilterEnv), "/proc/self/exe",
+			err = Exec(features, os.Getenv(helperFilterEnv), cmp.Or(os.Getenv(helperProgramEnv), "/proc/self/exe"),
 				[]string{os.Args[0], "-test.run=^TestHelperProcess$"})
 		}
 		fmt.Printf("exec=%s %v\n", errName(err), err)
 	case "probe":
-		for name, probe := range probes {
-			fmt.Printf("%s=%s\n", name, probe())
+		for _, set := range []map[string]func() string{probes, landlockProbes} {
+			for name, probe := range set {
+				fmt.Printf("%s=%s\n", name, probe())
+			}
 		}
 	case "manager":
 		err := ProtectManager(Features{NoDumpable})

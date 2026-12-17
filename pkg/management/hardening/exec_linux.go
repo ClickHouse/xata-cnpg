@@ -46,7 +46,8 @@ func Exec(features Features, coredumpFilter, path string, argv []string) error {
 	// the scheduler.
 	runtime.LockOSThread()
 
-	// The filter survives execve.
+	// The filter survives execve. [Landlock] makes /proc read-only, so the
+	// write comes first.
 	if coredumpFilter != "" {
 		//nolint:gosec // the kernel owns the file
 		if err := os.WriteFile("/proc/self/coredump_filter", []byte(coredumpFilter), 0o600); err != nil {
@@ -68,6 +69,8 @@ func apply(f Feature) error {
 	switch f {
 	case MDWE:
 		return applyMDWE()
+	case Landlock:
+		return applyLandlock()
 	case SeccompLog:
 		return applySeccomp(true)
 	case Seccomp:

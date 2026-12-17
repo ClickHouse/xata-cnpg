@@ -40,6 +40,7 @@ func TestParse(t *testing.T) {
 		{in: "mdwe,no-dumpable", want: Features{NoDumpable, MDWE}},
 		{in: "seccomp,mdwe", want: Features{MDWE, Seccomp}},
 		{in: "seccomp,seccomp-log", wantErr: true},
+		{in: "seccomp,landlock,no-dumpable", want: Features{NoDumpable, Landlock, Seccomp}},
 	}
 	for _, tt := range tests {
 		got, err := Parse(tt.in)

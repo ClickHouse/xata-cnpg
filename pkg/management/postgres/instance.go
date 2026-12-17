@@ -793,8 +793,12 @@ func (instance *Instance) buildPostgresEnv() []string {
 		env = os.Environ()
 	}
 	envMap, _ := envmap.Parse(env)
-	envMap["PG_OOM_ADJUST_FILE"] = "/proc/self/oom_score_adj"
-	envMap["PG_OOM_ADJUST_VALUE"] = "0"
+	// Landlock makes /proc read-only, so the children of the postmaster
+	// keep its OOM score adjustment.
+	if !instance.HardeningFeatures.Has(hardening.Landlock) {
+		envMap["PG_OOM_ADJUST_FILE"] = "/proc/self/oom_score_adj"
+		envMap["PG_OOM_ADJUST_VALUE"] = "0"
+	}
 
 	if instance.Cluster == nil {
 		return envMap.StringSlice()

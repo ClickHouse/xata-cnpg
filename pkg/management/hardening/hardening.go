@@ -46,6 +46,11 @@ const (
 	// tree. It needs Linux 6.3. It disables the LLVM JIT.
 	MDWE Feature = "mdwe"
 
+	// Landlock limits filesystem access in the PostgreSQL process tree to
+	// the paths that it needs. The ServiceAccount token is not one of them.
+	// It needs Landlock ABI 2 (Linux 5.19).
+	Landlock Feature = "landlock"
+
 	// SeccompLog runs [Seccomp] in audit mode. The kernel logs matching
 	// system calls and allows them.
 	SeccompLog Feature = "seccomp-log"
@@ -58,6 +63,7 @@ const (
 var features = [...]Feature{
 	NoDumpable,
 	MDWE,
+	Landlock,
 	SeccompLog,
 	Seccomp,
 }

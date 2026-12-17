@@ -26,16 +26,29 @@ import (
 )
 
 // ProtectManager applies the features that concern the instance manager
-// process. Call it first thing in the process: execve resets the dumpable
-// flag, so an online upgrade starts a manager that is dumpable again while
-// PostgreSQL runs.
+// process, and moves its binary to [managerDir] for [Landlock]. Call it
+// first thing in the process: execve resets the dumpable flag, so an online
+// upgrade starts a manager that is dumpable again while PostgreSQL runs.
 func ProtectManager(features Features) error {
 	if features.Has(NoDumpable) {
 		if err := unix.Prctl(unix.PR_SET_DUMPABLE, 0, 0, 0, 0); err != nil {
 			return fmt.Errorf("prctl(PR_SET_DUMPABLE): %w", err)
 		}
 	}
+	// Here and not in harden-exec, which could run at the same time as an
+	// online upgrade that replaces the binary.
+	if features.needManagerDir() {
+		if err := moveToOwnDir(managerPath, managerDir); err != nil {
+			return fmt.Errorf("moving the instance manager binary: %w", err)
+		}
+	}
 	return nil
+}
+
+// needManagerDir reports whether a feature has a Landlock rule on
+// [managerDir].
+func (fs Features) needManagerDir() bool {
+	return fs.Has(Landlock)
 }
 
 // ManagerDumpable reports whether the instance manager can write the files

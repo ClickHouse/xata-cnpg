@@ -98,7 +98,7 @@ func FromReader(
 
 	// Replace the new instance manager with the new one
 	//nolint:gosec // path from our own temp file
-	if err := os.Rename(updatedInstanceManager.Name(), InstanceManagerPath); err != nil {
+	if err := os.Rename(updatedInstanceManager.Name(), resolveLink(InstanceManagerPath)); err != nil {
 		return fmt.Errorf("while replacing instance manager binary: %w", err)
 	}
 
