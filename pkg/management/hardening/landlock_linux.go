@@ -48,6 +48,8 @@ const (
 
 	accessIoctlDev = landlock.AccessFSSet(llsys.AccessFSIoctlDev)
 
+	accessExecute = landlock.AccessFSSet(llsys.AccessFSExecute)
+
 	// handledFS is every filesystem right of Landlock ABI 5 except execute.
 	// No rule grants the creation of device nodes.
 	handledFS = accessRead | accessWrite | accessIoctlDev |
@@ -209,5 +211,21 @@ func applyLandlock() error {
 		landlock.PathAccess(accessRead|accessWriteFile, writableFileDirs...),
 		// A shell checks whether /dev/null is a terminal when it starts.
 		landlock.PathAccess(accessIoctlDev, "/dev/null"),
+	)
+}
+
+// applyLandlockExec limits program execution to the image and the instance
+// manager. It does not cover a file mapped as executable.
+func applyLandlockExec() error {
+	if err := requireLandlockABI(1); err != nil {
+		return err
+	}
+	if err := requireManagerDir(); err != nil {
+		return err
+	}
+
+	return auditDenials(landlock.Config{HandledAccessFS: accessExecute}).RestrictPaths(
+		landlock.PathAccess(accessExecute, imageDirs...).IgnoreIfMissing(),
+		landlock.PathAccess(accessExecute, managerDir),
 	)
 }

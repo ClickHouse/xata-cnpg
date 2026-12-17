@@ -21,6 +21,7 @@ package hardening
 
 import (
 	"os"
+	"os/exec"
 	"slices"
 	"strings"
 	"testing"
@@ -92,6 +93,8 @@ const (
 	dataDir     = "/var/lib/postgresql"
 	tokenFile   = serviceAccountDir + "/token"
 	managerCopy = managerDir + "/manager"
+	// dataProgram is a program that the process tree could have written.
+	dataProgram = dataDir + "/hardening-test-program"
 )
 
 // landlockProbes are the checks of the Landlock features.
@@ -102,6 +105,8 @@ var landlockProbes = map[string]func() string{
 	"write_scratch":     func() string { return createResult(scratch) },
 	"write_manager_dir": func() string { return createResult(managerDir) },
 	"write_data":        func() string { return createResult(dataDir) },
+	"exec_image":        func() string { return errName(exec.Command("/usr/bin/true").Run()) },
+	"exec_data":         func() string { return errName(exec.Command(dataProgram).Run()) },
 	"proc_self_mem": func() string {
 		f, err := os.OpenFile("/proc/self/mem", os.O_RDWR, 0)
 		if err == nil {
@@ -218,4 +223,17 @@ func TestExecLandlockWithoutManagerDir(t *testing.T) {
 	if !strings.Contains(results["exec"], "not in its own directory") {
 		t.Errorf("exec=%q", results["exec"])
 	}
+}
+
+func TestExecLandlockExec(t *testing.T) {
+	skipWithoutLandlock(t, 1)
+	setUpPodLayout(t)
+	copyExecutable(t, "/usr/bin/true", dataProgram)
+
+	expect(t, runHelper(t, nil, ""), map[string]string{"exec_image": "ok", "exec_data": "ok"})
+	expect(t, runHelper(t, Features{LandlockExec}, ""), map[string]string{
+		"no_new_privs": "1",
+		"exec_image":   "ok",
+		"exec_data":    "EACCES",
+	})
 }

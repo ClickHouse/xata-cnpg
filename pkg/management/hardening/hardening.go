@@ -51,6 +51,11 @@ const (
 	// It needs Landlock ABI 2 (Linux 5.19).
 	Landlock Feature = "landlock"
 
+	// LandlockExec limits program execution in the PostgreSQL process tree
+	// to the image and the instance manager. It needs Landlock ABI 1
+	// (Linux 5.13).
+	LandlockExec Feature = "landlock-exec"
+
 	// SeccompLog runs [Seccomp] in audit mode. The kernel logs matching
 	// system calls and allows them.
 	SeccompLog Feature = "seccomp-log"
@@ -64,6 +69,7 @@ var features = [...]Feature{
 	NoDumpable,
 	MDWE,
 	Landlock,
+	LandlockExec,
 	SeccompLog,
 	Seccomp,
 }

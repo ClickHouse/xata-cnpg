@@ -48,7 +48,7 @@ func ProtectManager(features Features) error {
 // needManagerDir reports whether a feature has a Landlock rule on
 // [managerDir].
 func (fs Features) needManagerDir() bool {
-	return fs.Has(Landlock)
+	return fs.Has(Landlock) || fs.Has(LandlockExec)
 }
 
 // ManagerDumpable reports whether the instance manager can write the files
