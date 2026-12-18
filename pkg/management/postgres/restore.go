@@ -418,13 +418,16 @@ func (info InitInfo) restoreViaPgBackRest(
 	// removes restore_command from postgresql.auto.conf, and
 	// writeRecoveryConfiguration empties override.conf). We must return
 	// them here so they end up in custom.conf.
-	restoreCommand := pgbackrest.ArchiveGetCommand(recoverySource.StanzaName, roleARN)
-	config := fmt.Sprintf(
-		"recovery_target_action = promote\nrestore_command = '%s'\n",
-		restoreCommand,
-	)
+	return pgBackRestRecoveryConfiguration(recoverySource.StanzaName, roleARN), nil
+}
 
-	return config, nil
+// pgBackRestRecoveryConfiguration returns the custom.conf fragment that
+// fetches WAL from the stanza and promotes the cluster when recovery ends.
+func pgBackRestRecoveryConfiguration(stanzaName, roleARN string) string {
+	return configfile.RenderPostgresConfiguration(map[string]string{
+		"recovery_target_action": "promote",
+		"restore_command":        pgbackrest.ArchiveGetCommand(stanzaName, roleARN),
+	})
 }
 
 func (info InitInfo) ensureArchiveContainsLastCheckpointRedoWAL(

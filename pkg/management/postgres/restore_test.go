@@ -228,3 +228,13 @@ var _ = Describe("getRestoreWalConfig", func() {
 				"backslash in server name must be doubled")
 		})
 })
+
+var _ = Describe("pgBackRestRecoveryConfiguration", func() {
+	It("escapes the stanza name so that it cannot corrupt custom.conf", func() {
+		out := pgBackRestRecoveryConfiguration(`stanza'with\chars`, "")
+		Expect(out).To(HavePrefix("recovery_target_action = 'promote'\nrestore_command = '"))
+		Expect(out).To(ContainSubstring(`--stanza=stanza''with\\chars `))
+		Expect(out).To(HaveSuffix(`archive-get %f "%p"'` + "\n"))
+		Expect(out).NotTo(ContainSubstring("stanza'with"))
+	})
+})
