@@ -21,7 +21,10 @@ helm install cloudnative-pg ./cloudnative-pg -n cnpg-system --create-namespace
 
 ## Registry
 
-Charts are pushed to: `oci://ghcr.io/xataio/xata-cnpg/charts`
+CI pushes each chart to two registries:
+
+- `oci://ghcr.io/xataio/xata-cnpg/charts`, for the Xata cells. The chart names the Xata ECR image, `390402546598.dkr.ecr.us-east-1.amazonaws.com/cloudnative-pg`. GKE and AKS cells must rewrite that name to their own registry.
+- `oci://609927696493.dkr.ecr.us-west-2.amazonaws.com/helm`, for ClickHouse clusters. The chart names the ClickHouse ECR image, `609927696493.dkr.ecr.us-west-2.amazonaws.com/xata-cnpg/cloudnative-pg`, because a ClickHouse cluster cannot read the Xata ECR. The chart is published there as `xata-cnpg-cloudnative-pg`, the flat `helm/<project>-<component>` form that ClickHouse uses. `CHART_PUBLISH_NAME` sets that name, and `nameOverride` keeps the resource names at `cloudnative-pg`.
 
 ## CRDs
 
