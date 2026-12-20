@@ -58,5 +58,10 @@ func Exec(features Features, coredumpFilter, path string, argv []string) error {
 }
 
 func apply(f Feature) error {
-	return errors.New("feature does not apply to the PostgreSQL process tree")
+	switch f {
+	case MDWE:
+		return applyMDWE()
+	default:
+		return errors.New("feature does not apply to the PostgreSQL process tree")
+	}
 }

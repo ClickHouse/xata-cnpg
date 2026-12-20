@@ -34,7 +34,10 @@ func TestParse(t *testing.T) {
 		{in: "", want: nil},
 		{in: " , ", want: nil},
 		{in: "no-such-feature", wantErr: true},
-		{in: "no-dumpable,no-dumpable", want: Features{NoDumpable}},
+		{in: "mdwe", want: Features{MDWE}},
+		{in: " mdwe ,mdwe,", want: Features{MDWE}},
+		{in: "mdwe,no-such-feature", wantErr: true},
+		{in: "mdwe,no-dumpable", want: Features{NoDumpable, MDWE}},
 	}
 	for _, tt := range tests {
 		got, err := Parse(tt.in)
@@ -80,6 +83,16 @@ func TestWrapCommand(t *testing.T) {
 		applied  Features
 	}{
 		{
+			name:     "process tree feature",
+			features: Features{MDWE},
+			filter:   "0x31",
+			want: []string{
+				selfExe, "instance", "harden-exec", "--features", "mdwe",
+				"--", "/usr/lib/postgresql/17/bin/postgres", "postgres", "-D", "/pgdata",
+			},
+			applied: Features{MDWE},
+		},
+		{
 			name:     "manager feature with a filter",
 			features: Features{NoDumpable},
 			filter:   "0x31",
@@ -91,6 +104,16 @@ func TestWrapCommand(t *testing.T) {
 		{
 			name:     "manager feature without a filter",
 			features: Features{NoDumpable},
+		},
+		{
+			name:     "both",
+			features: Features{NoDumpable, MDWE},
+			filter:   "0x31",
+			want: []string{
+				selfExe, "instance", "harden-exec", "--features", "mdwe", "--coredump-filter", "0x31",
+				"--", "/usr/lib/postgresql/17/bin/postgres", "postgres", "-D", "/pgdata",
+			},
+			applied: Features{MDWE},
 		},
 	}
 	for _, tt := range tests {
@@ -114,5 +137,15 @@ func TestWrapCommand(t *testing.T) {
 				t.Errorf("got %q %q, want %q", cmd.Path, cmd.Args, tt.want)
 			}
 		})
+	}
+}
+
+func TestPostgresOptions(t *testing.T) {
+	if got := (Features{NoDumpable}).PostgresOptions(); got != nil {
+		t.Errorf("got %q, want none", got)
+	}
+	want := []string{"-c", "jit_provider=disabled_by_mdwe"}
+	if got := (Features{MDWE}).PostgresOptions(); !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
 	}
 }

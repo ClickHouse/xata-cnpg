@@ -35,11 +35,16 @@ const (
 	// NoDumpable clears the instance manager's dumpable flag to restrict
 	// ptrace and procfs access by other processes with the same UID.
 	NoDumpable Feature = "no-dumpable"
+
+	// MDWE prevents writable mappings from becoming executable. It requires
+	// Linux 6.3 or later and disables the PostgreSQL LLVM JIT.
+	MDWE Feature = "mdwe"
 )
 
 // Use a fixed order so equivalent configurations produce the same Pod spec.
 var features = [...]Feature{
 	NoDumpable,
+	MDWE,
 }
 
 // All returns every supported feature in application order.
@@ -104,6 +109,16 @@ func (fs Features) Subtree() Features {
 		}
 	}
 	return result
+}
+
+// PostgresOptions disables JIT compilation when [MDWE] prevents LLVM from
+// making generated code executable. An unavailable provider keeps queries
+// above jit_above_cost from failing, even if a session enables JIT.
+func (fs Features) PostgresOptions() []string {
+	if fs.Has(MDWE) {
+		return []string{"-c", "jit_provider=disabled_by_mdwe"}
+	}
+	return nil
 }
 
 // selfExe is the running instance manager. The link stays valid after an
