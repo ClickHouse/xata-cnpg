@@ -30,6 +30,8 @@ func configuration(c *apiv1.Cluster) identity {
 // Broker admits one foreground operation per direction. Closing idle wakes
 // the owner of a transition only after both handlers have written replies.
 type Broker struct {
+	restoreOnly                 bool
+	source                      *source
 	runner                      *pgbackrest.Runner
 	data, pod                   string
 	mu                          sync.Mutex
@@ -46,7 +48,7 @@ type Broker struct {
 func (b *Broker) BeginRewind() (func(), error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.upgrading || b.changing || b.rewind {
+	if b.restoreOnly || b.upgrading || b.changing || b.rewind {
 		return nil, errTransition
 	}
 	b.rewind = true
@@ -94,7 +96,7 @@ var errTransition = errors.New("WAL manager transition in progress")
 func (b *Broker) Apply(ctx context.Context, c *apiv1.Cluster, content string) (bool, error) {
 	next := configuration(c)
 	b.mu.Lock()
-	if b.changing || b.upgrading || b.rewind {
+	if b.restoreOnly || b.changing || b.upgrading || b.rewind {
 		b.mu.Unlock()
 		return false, errTransition
 	}
@@ -149,6 +151,7 @@ func (b *Broker) DrainForUpgrade(ctx context.Context) (func(), error) {
 
 // Operation holds a slot until the HTTP response or direct drain completes.
 type Operation struct {
+	source          *source
 	broker          *Broker
 	restore, rewind bool
 	applied         identity
@@ -165,6 +168,9 @@ func (b *Broker) Acquire(restore bool) (*Operation, walrpc.Code) {
 		return nil, walrpc.Upgrading
 	}
 	if restore && b.rewindClosing {
+		return nil, walrpc.NotReady
+	}
+	if b.restoreOnly && (!restore || b.source == nil) {
 		return nil, walrpc.NotReady
 	}
 	if b.changing && b.applied.stanza == "" {
@@ -184,7 +190,7 @@ func (b *Broker) Acquire(restore bool) (*Operation, walrpc.Code) {
 	} else {
 		b.push = true
 	}
-	return &Operation{broker: b, restore: restore, applied: b.applied, rewind: b.rewind}, walrpc.OK
+	return &Operation{broker: b, restore: restore, applied: b.applied, rewind: b.rewind, source: b.source}, walrpc.OK
 }
 
 // Release returns the slot after cleanup.
@@ -229,10 +235,23 @@ func (b *Broker) DrainPush(ctx context.Context, c *apiv1.Cluster, path string) e
 
 // Run validates the request against the current cluster and applied configuration.
 func (op *Operation) Run(ctx context.Context, c *apiv1.Cluster, req walrpc.RestoreRequest) walrpc.Code {
+	if op.source != nil {
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		stop := context.AfterFunc(op.source.ctx, cancel)
+		defer stop()
+		if op.source.ctx.Err() != nil {
+			return walrpc.NotReady
+		}
+		return op.run(ctx, nil, req, false)
+	}
 	return op.run(ctx, c, req, false)
 }
 
 func (op *Operation) checkCluster(c *apiv1.Cluster, drain bool) (walrpc.Code, bool) {
+	if op.source != nil {
+		return walrpc.OK, true
+	}
 	pod := op.broker.pod
 	if c == nil || pod == "" {
 		return walrpc.NotReady, false

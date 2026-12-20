@@ -68,6 +68,8 @@ var status = map[Code]int{
 func (c Code) Status() int { return status[c] }
 
 var (
+	// ErrFatalRecovery prevents an uncertain initial replay from ending recovery.
+	ErrFatalRecovery = errors.New("initial WAL recovery failed")
 	// ErrWALNotFound indicates a confirmed end of archive.
 	ErrWALNotFound = errors.New("WAL not found")
 	errMalformed   = errors.New("invalid WAL message")

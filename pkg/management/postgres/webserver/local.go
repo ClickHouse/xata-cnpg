@@ -194,7 +194,7 @@ func (ws *localWebserverEndpoints) requestBackup(w http.ResponseWriter, r *http.
 		_, _ = fmt.Fprint(w, "OK")
 
 	case apiv1.BackupMethodPgBackRest:
-		if cluster.Spec.Backup == nil || !cluster.Spec.Backup.IsPgBackRestConfigured() {
+		if !ws.instance.WAL.Normal() || cluster.Spec.Backup == nil || !cluster.Spec.Backup.IsPgBackRestConfigured() {
 			http.Error(w, "pgBackRest backup not configured in the cluster", http.StatusConflict)
 			return
 		}
@@ -338,7 +338,7 @@ func (ws *localWebserverEndpoints) setWALArchiveStatusCondition(w http.ResponseW
 	var modifier status.Modifier
 	now := time.Now()
 	var stanza string
-	if cluster.Spec.Backup.IsPgBackRestConfigured() {
+	if ws.instance.WAL.Normal() && cluster.Spec.Backup.IsPgBackRestConfigured() {
 		stanza = cluster.GetPgBackRestStanzaName()
 	}
 	if ws.recoverability.due(archiveInput{

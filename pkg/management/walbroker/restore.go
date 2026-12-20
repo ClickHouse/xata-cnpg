@@ -35,7 +35,11 @@ func (op *Operation) restoreFile(ctx context.Context, dir directory, name, dest 
 			log.FromContext(ctx).Error(err, "Cleaning WAL staging directory")
 		}
 	}()
-	if err := op.broker.runner.ArchiveGet(ctx, op.applied.stanza, name, stage.path+"/"+name); err != nil {
+	runner := op.broker.runner
+	if op.source != nil {
+		runner = op.source.runner
+	}
+	if err := runner.ArchiveGet(ctx, op.applied.stanza, name, stage.path+"/"+name); err != nil {
 		return err
 	}
 	if _, err := stage.regular(name); err != nil {

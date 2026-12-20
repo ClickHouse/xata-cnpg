@@ -66,16 +66,30 @@ const (
 func NewCmd() *cobra.Command {
 	var podName string
 	var pgData string
+	var recovery bool
 
 	cmd := cobra.Command{
 		Use:           "wal-restore [name]",
 		SilenceErrors: true,
-		Args:          cobra.ExactArgs(2),
+		Args: func(cmd *cobra.Command, args []string) error {
+			err := cobra.ExactArgs(2)(cmd, args)
+			if recovery && err != nil {
+				return fmt.Errorf("%w: %w", walrpc.ErrFatalRecovery, err)
+			}
+			return err
+		},
 		RunE: func(cobraCmd *cobra.Command, args []string) error {
 			// TODO: The command is triggered by PG, resulting in the loss of stdout logs.
 			// TODO: We need to implement a logpipe to prevent this.
 			contextLog := log.WithName("wal-restore")
 			ctx := log.IntoContext(cobraCmd.Context(), contextLog)
+			if recovery {
+				err := walrpc.NewClient().Restore(ctx, args[0], args[1])
+				if err != nil && !errors.Is(err, walrpc.ErrWALNotFound) {
+					return fmt.Errorf("%w: %w", walrpc.ErrFatalRecovery, err)
+				}
+				return err
+			}
 			err := run(ctx, pgData, podName, args)
 			if err == nil {
 				return nil
@@ -105,6 +119,7 @@ func NewCmd() *cobra.Command {
 		},
 	}
 
+	cmd.Flags().BoolVar(&recovery, "pgbackrest-recovery", false, "Request WAL directly during initial replay")
 	cmd.Flags().StringVar(&podName, "pod-name", os.Getenv("POD_NAME"), "The name of the "+
 		"current pod in k8s")
 	cmd.Flags().StringVar(&pgData, "pg-data", os.Getenv("PGDATA"), "The PGDATA to be used")

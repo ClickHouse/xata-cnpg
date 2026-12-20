@@ -76,6 +76,9 @@ func main() {
 }
 
 func exitCode(err error) int {
+	if errors.Is(err, walrpc.ErrFatalRecovery) {
+		return 126
+	}
 	if errors.Is(err, walrpc.ErrWALNotFound) {
 		return 2
 	}

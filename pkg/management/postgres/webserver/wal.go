@@ -65,6 +65,10 @@ func (ws *localWebserverEndpoints) wal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer op.Release()
+	if !ws.instance.WAL.Normal() {
+		reply(op.Run(ctx, nil, req))
+		return
+	}
 	cluster, err := ws.getCluster(ctx)
 	if err != nil {
 		reply(walrpc.Internal)

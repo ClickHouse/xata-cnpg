@@ -26,7 +26,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
 	"regexp"
 	"strings"
@@ -205,28 +204,6 @@ func RepositoryRoleARN(repo *apiv1.PgBackRestRepository) (string, error) {
 	return repo.S3.RoleARN, nil
 }
 
-// roleARNEnv returns the environment entries that make pgbackrest assume
-// roleARN, or nil when it is empty.
-func roleARNEnv(roleARN string) []string {
-	if roleARN == "" {
-		return nil
-	}
-	return []string{"AWS_ROLE_ARN=" + roleARN}
-}
-
-// ArchiveGetCommand returns the restore_command that fetches WAL from the
-// stanza. A non-empty roleARN must come from RepositoryRoleARN.
-func ArchiveGetCommand(stanzaName, roleARN string) string {
-	command := fmt.Sprintf(
-		"pgbackrest --config=%s --stanza=%s archive-get %%f \"%%p\"",
-		ConfigFilePath, stanzaName,
-	)
-	if env := roleARNEnv(roleARN); env != nil {
-		command = strings.Join(env, " ") + " " + command
-	}
-	return command
-}
-
 // runPgBackRest executes a pgbackrest command with the given arguments.
 // It captures stderr and maps exit codes to appropriate error types.
 func (r *Runner) runPgBackRest(ctx context.Context, args ...string) error {
@@ -332,18 +309,4 @@ func (r *Runner) ArchiveGet(ctx context.Context, stanzaName string, walName stri
 	}
 
 	return err
-}
-
-// Restore is the temporary base restore adapter.
-func Restore(ctx context.Context, s, p, l, role string) error {
-	path, err := exec.LookPath(pgbackrestBinary)
-	if err != nil {
-		return err
-	}
-	r, err := NewRunner(path, os.Environ())
-	if err != nil {
-		return err
-	}
-	r.env = append(r.env, roleARNEnv(role)...)
-	return r.Restore(ctx, s, p, l)
 }
