@@ -34,6 +34,7 @@ func TestParse(t *testing.T) {
 		{in: "", want: nil},
 		{in: " , ", want: nil},
 		{in: "no-such-feature", wantErr: true},
+		{in: "no-dumpable,no-dumpable", want: Features{NoDumpable}},
 	}
 	for _, tt := range tests {
 		got, err := Parse(tt.in)
@@ -54,7 +55,7 @@ func TestWrapCommandPreservesEnv(t *testing.T) {
 	cmd := exec.Command("/usr/bin/postgres")
 	want := []string{"LD_LIBRARY_PATH=/opt/pg/lib", "PG_OOM_ADJUST_VALUE=0"}
 	cmd.Env = slices.Clone(want)
-	WrapCommand(cmd, Features{""})
+	WrapCommand(cmd, Features{NoDumpable}, "0x31")
 	if cmd.Path != selfExe || !slices.Equal(cmd.Env, want) {
 		t.Fatalf("wrapped path %q, environment %q", cmd.Path, cmd.Env)
 	}
@@ -62,10 +63,56 @@ func TestWrapCommandPreservesEnv(t *testing.T) {
 
 func TestWrapCommandWithoutFeatures(t *testing.T) {
 	cmd := exec.Command("/usr/bin/postgres", "-D", "/pgdata")
-	if got := WrapCommand(cmd, nil); got != nil {
+	if got := WrapCommand(cmd, nil, "0x31"); got != nil {
 		t.Errorf("got %q, want none", got)
 	}
 	if cmd.Path != "/usr/bin/postgres" || !slices.Equal(cmd.Args, []string{"/usr/bin/postgres", "-D", "/pgdata"}) {
 		t.Errorf("command changed: %q %q", cmd.Path, cmd.Args)
+	}
+}
+
+func TestWrapCommand(t *testing.T) {
+	tests := []struct {
+		name     string
+		features Features
+		filter   string
+		want     []string // nil: the command does not change
+		applied  Features
+	}{
+		{
+			name:     "manager feature with a filter",
+			features: Features{NoDumpable},
+			filter:   "0x31",
+			want: []string{
+				selfExe, "instance", "harden-exec", "--features", "", "--coredump-filter", "0x31",
+				"--", "/usr/lib/postgresql/17/bin/postgres", "postgres", "-D", "/pgdata",
+			},
+		},
+		{
+			name:     "manager feature without a filter",
+			features: Features{NoDumpable},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// After a PATH lookup, argv[0] still holds the original name.
+			cmd := &exec.Cmd{
+				Path: "/usr/lib/postgresql/17/bin/postgres",
+				Args: []string{"postgres", "-D", "/pgdata"},
+			}
+			if applied := WrapCommand(cmd, tt.features, tt.filter); !slices.Equal(applied, tt.applied) {
+				t.Errorf("applied %q, want %q", applied, tt.applied)
+			}
+
+			if tt.want == nil {
+				if cmd.Path != "/usr/lib/postgresql/17/bin/postgres" {
+					t.Errorf("command changed: %q %q", cmd.Path, cmd.Args)
+				}
+				return
+			}
+			if cmd.Path != selfExe || !slices.Equal(cmd.Args, tt.want) {
+				t.Errorf("got %q %q, want %q", cmd.Path, cmd.Args, tt.want)
+			}
+		})
 	}
 }

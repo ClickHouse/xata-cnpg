@@ -30,7 +30,7 @@ import (
 
 // Exec replaces the launcher with path only after all restrictions succeed.
 // The caller must supply argv[0], which can differ from path.
-func Exec(features Features, path string, argv []string) error {
+func Exec(features Features, coredumpFilter, path string, argv []string) error {
 	if len(argv) == 0 {
 		return errors.New("missing argument list")
 	}
@@ -39,6 +39,14 @@ func Exec(features Features, path string, argv []string) error {
 	// survive execve. On failure, never return a partially restricted thread
 	// to the Go scheduler.
 	runtime.LockOSThread()
+
+	// The filter survives execve.
+	if coredumpFilter != "" {
+		//nolint:gosec // the kernel owns the file
+		if err := os.WriteFile("/proc/self/coredump_filter", []byte(coredumpFilter), 0o600); err != nil {
+			return err
+		}
+	}
 
 	for _, f := range features {
 		if err := apply(f); err != nil {

@@ -31,12 +31,26 @@ import (
 // Feature names a kernel restriction or audit mode.
 type Feature string
 
+const (
+	// NoDumpable clears the instance manager's dumpable flag to restrict
+	// ptrace and procfs access by other processes with the same UID.
+	NoDumpable Feature = "no-dumpable"
+)
+
 // Use a fixed order so equivalent configurations produce the same Pod spec.
-var features = [...]Feature{}
+var features = [...]Feature{
+	NoDumpable,
+}
 
 // All returns every supported feature in application order.
 func All() Features {
 	return slices.Clone(features[:])
+}
+
+// subtree reports whether harden-exec applies the feature to the PostgreSQL
+// process tree. The other features restrict the instance manager itself.
+func (f Feature) subtree() bool {
+	return f != NoDumpable
 }
 
 // Features lists distinct features in application order.
@@ -81,6 +95,17 @@ func (fs Features) String() string {
 	return strings.Join(names, ",")
 }
 
+// Subtree returns the features that harden-exec applies.
+func (fs Features) Subtree() Features {
+	var result Features
+	for _, f := range fs {
+		if f.subtree() {
+			result = append(result, f)
+		}
+	}
+	return result
+}
+
 // selfExe is the running instance manager. The link stays valid after an
 // online upgrade replaces the file on disk.
 const selfExe = "/proc/self/exe"
@@ -89,11 +114,21 @@ const selfExe = "/proc/self/exe"
 // the PostgreSQL process tree. It leaves cmd alone if no setup is needed.
 // Go has no hook between fork and exec, so the launcher applies restrictions
 // in the child before it replaces itself with PostgreSQL.
-func WrapCommand(cmd *exec.Cmd, sub Features) Features {
-	if len(sub) == 0 {
+//
+// With [NoDumpable], the manager cannot write /proc/self/coredump_filter.
+// The launcher writes it instead so PostgreSQL inherits the requested filter.
+func WrapCommand(cmd *exec.Cmd, fs Features, coredumpFilter string) Features {
+	if !fs.Has(NoDumpable) {
+		coredumpFilter = ""
+	}
+	sub := fs.Subtree()
+	if len(sub) == 0 && coredumpFilter == "" {
 		return nil
 	}
 	args := []string{selfExe, "instance", "harden-exec", "--features", sub.String()}
+	if coredumpFilter != "" {
+		args = append(args, "--coredump-filter", coredumpFilter)
+	}
 	// A PATH lookup can make cmd.Path differ from argv[0]. Preserve both.
 	args = append(args, "--", cmd.Path)
 	args = append(args, cmd.Args...)

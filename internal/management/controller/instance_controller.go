@@ -52,6 +52,7 @@ import (
 	"github.com/xataio/xata-cnpg/internal/management/controller/slots/reconciler"
 	"github.com/xataio/xata-cnpg/internal/management/utils"
 	"github.com/xataio/xata-cnpg/pkg/configfile"
+	"github.com/xataio/xata-cnpg/pkg/management/hardening"
 	postgresManagement "github.com/xataio/xata-cnpg/pkg/management/postgres"
 	"github.com/xataio/xata-cnpg/pkg/management/postgres/constants"
 	"github.com/xataio/xata-cnpg/pkg/management/postgres/metrics"
@@ -550,8 +551,12 @@ func (r *InstanceReconciler) initialize(ctx context.Context, cluster *apiv1.Clus
 		return err
 	}
 
-	if err := system.SetCoredumpFilter(cluster.GetCoredumpFilter()); err != nil {
-		return err
+	// With no-dumpable, root owns /proc/self/coredump_filter.
+	// Let harden-exec set the filter for PostgreSQL instead.
+	if hardening.ManagerDumpable() {
+		if err := system.SetCoredumpFilter(cluster.GetCoredumpFilter()); err != nil {
+			return err
+		}
 	}
 
 	if err := r.ReconcileTablespaces(ctx, cluster); err != nil {

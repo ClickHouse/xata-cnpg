@@ -99,6 +99,11 @@ func NewCmd() *cobra.Command {
 			if hardeningFeatures, err = hardening.Parse(instanceHardening); err != nil {
 				return err
 			}
+			// Protect the manager before waiting for the Cluster. PostgreSQL
+			// continues to run during an online upgrade.
+			if err := hardening.ProtectManager(hardeningFeatures); err != nil {
+				return err
+			}
 
 			return management.WaitForGetCluster(cmd.Context(), client.ObjectKey{
 				Name:      clusterName,

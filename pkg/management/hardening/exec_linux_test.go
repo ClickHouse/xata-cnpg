@@ -17,38 +17,135 @@ limitations under the License.
 SPDX-License-Identifier: Apache-2.0
 */
 
-package hardening_test
+package hardening
 
 import (
+	"bufio"
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
+	"strconv"
+	"strings"
 	"testing"
 
-	"github.com/xataio/xata-cnpg/internal/cmd/manager/instance/hardenexec"
-	"github.com/xataio/xata-cnpg/pkg/management/hardening"
+	"golang.org/x/sys/unix"
 )
 
-// WrapCommand re-executes this binary. Dispatch the real launcher command.
-func TestMain(m *testing.M) {
-	if len(os.Args) >= 3 && os.Args[1] == "instance" && os.Args[2] == "harden-exec" {
-		cmd := hardenexec.NewCmd()
-		cmd.SetArgs(os.Args[3:])
-		if err := cmd.Execute(); err != nil {
-			os.Exit(1)
+// Run probes in a separate process so restrictions cannot affect other
+// tests. Re-execute the test binary to check what survives execve.
+const (
+	helperEnv         = "HARDENING_TEST_HELPER"
+	helperFeaturesEnv = "HARDENING_TEST_FEATURES"
+	helperFilterEnv   = "HARDENING_TEST_COREDUMP_FILTER"
+)
+
+var probes = map[string]func() string{
+	"no_new_privs": func() string { return prctlInt(unix.PR_GET_NO_NEW_PRIVS) },
+	"coredump_filter": func() string {
+		data, err := os.ReadFile("/proc/self/coredump_filter")
+		if err != nil {
+			return errName(err)
 		}
-	}
-	os.Exit(m.Run())
+		return strings.TrimSpace(string(data))
+	},
 }
 
-func TestExecPreservesEnv(t *testing.T) {
-	cmd := exec.Command("/usr/bin/printenv", "LD_LIBRARY_PATH", "PG_OOM_ADJUST_VALUE")
-	cmd.Env = []string{"LD_LIBRARY_PATH=/opt/pg/lib", "PG_OOM_ADJUST_VALUE=0"}
-	// An empty name routes through the launcher with no restrictions.
-	hardening.WrapCommand(cmd, hardening.Features{""})
-	if cmd.Path != "/proc/self/exe" {
-		t.Fatalf("command was not wrapped: %q", cmd.Path)
+func TestHelperProcess(*testing.T) {
+	switch os.Getenv(helperEnv) {
+	case "exec":
+		features, err := Parse(os.Getenv(helperFeaturesEnv))
+		if err == nil {
+			_ = os.Setenv(helperEnv, "probe")
+			err = Exec(features, os.Getenv(helperFilterEnv), "/proc/self/exe",
+				[]string{os.Args[0], "-test.run=^TestHelperProcess$"})
+		}
+		fmt.Printf("exec=%s %v\n", errName(err), err)
+	case "probe":
+		for name, probe := range probes {
+			fmt.Printf("%s=%s\n", name, probe())
+		}
+	case "manager":
+		err := ProtectManager(Features{NoDumpable})
+		fmt.Printf("protect=%s\ndumpable=%s\nmanager_dumpable=%t\n",
+			errName(err), prctlInt(unix.PR_GET_DUMPABLE), ManagerDumpable())
+	default:
+		return
 	}
-	if out, err := cmd.CombinedOutput(); err != nil || string(out) != "/opt/pg/lib\n0\n" {
-		t.Fatalf("printenv: %v, output %q", err, out)
+	os.Exit(0)
+}
+
+// Some kernels and sandboxes lack the requested feature. Skip only the
+// errors the test explicitly allows.
+func runHelper(t *testing.T, features Features, filter string, skipOn ...string) map[string]string {
+	t.Helper()
+	results := startHelper(t,
+		helperEnv+"=exec", helperFeaturesEnv+"="+features.String(), helperFilterEnv+"="+filter)
+	if execErr, failed := results["exec"]; failed {
+		for _, skip := range skipOn {
+			if strings.HasPrefix(execErr, skip+" ") {
+				t.Skipf("Exec(%q): %s", features, execErr)
+			}
+		}
+		t.Fatalf("Exec(%q): %s", features, execErr)
 	}
+	return results
+}
+
+func startHelper(t *testing.T, env ...string) map[string]string {
+	t.Helper()
+	cmd := exec.Command(os.Args[0], "-test.run=^TestHelperProcess$") //nolint:gosec // the test binary
+	cmd.Env = append(os.Environ(), env...)
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("helper process: %v\n%s", err, out)
+	}
+	results := make(map[string]string)
+	scanner := bufio.NewScanner(strings.NewReader(string(out)))
+	for scanner.Scan() {
+		if name, value, ok := strings.Cut(scanner.Text(), "="); ok {
+			results[name] = value
+		}
+	}
+	return results
+}
+
+// errName returns "ok" for a nil error, else the name of its errno.
+func errName(err error) string {
+	var errno unix.Errno
+	switch {
+	case err == nil:
+		return "ok"
+	case errors.As(err, &errno):
+		return unix.ErrnoName(errno)
+	default:
+		return "error"
+	}
+}
+
+func prctlInt(option int) string {
+	value, err := unix.PrctlRetInt(option, 0, 0, 0, 0)
+	if err != nil {
+		return errName(err)
+	}
+	return strconv.Itoa(value)
+}
+
+func expect(t *testing.T, results, want map[string]string) {
+	t.Helper()
+	for name, value := range want {
+		if got := results[name]; got != value {
+			t.Errorf("%s: got %q, want %q", name, got, value)
+		}
+	}
+}
+
+func TestExecCoredumpFilter(t *testing.T) {
+	expect(t, runHelper(t, nil, "0x31"), map[string]string{"coredump_filter": "00000031"})
+}
+
+func TestProtectManager(t *testing.T) {
+	expect(t, startHelper(t, helperEnv+"=manager"), map[string]string{
+		"protect": "ok", "dumpable": "0", "manager_dumpable": "false",
+	})
 }
