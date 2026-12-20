@@ -31,11 +31,62 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	apiv1 "github.com/xataio/xata-cnpg/api/v1"
+	"github.com/xataio/xata-cnpg/pkg/management/hardening"
 	"github.com/xataio/xata-cnpg/pkg/postgres"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
+
+var _ = Describe("active hardening", func() {
+	It("binds a local launch once the postmaster writes its start time", func() {
+		instance := &Instance{PgData: GinkgoT().TempDir(), HardeningFeatures: hardening.Features{hardening.MDWE}}
+		instance.SetCanCheckReadiness(true)
+		instance.RestoreHardeningHandoff("123")
+		Expect(instance.postmasterHardening.Load()).To(BeEmpty())
+		instance.postmasterHardening.Store("123")
+		pidFile := filepath.Join(instance.PgData, PostgresqlPidFile)
+		Expect(instance.HardeningHandoff()).To(BeEmpty())
+		Expect(os.WriteFile(pidFile, []byte("123\n/data\n1000\n"), 0o600)).To(Succeed())
+		Expect(instance.HardeningHandoff()).To(Equal("123:1000:mdwe"))
+		Expect(os.WriteFile(pidFile, []byte("123\n/data\n1001\n"), 0o600)).To(Succeed())
+		_, known := instance.ActiveHardening()
+		Expect(known).To(BeFalse())
+		Expect(instance.HardeningHandoff()).To(BeEmpty())
+	})
+
+	It("reports the adopted process tree separately from the new manager", func() {
+		instance := &Instance{
+			PgData:            GinkgoT().TempDir(),
+			HardeningFeatures: hardening.Features{hardening.NoDumpable, hardening.Seccomp},
+		}
+		instance.SetCanCheckReadiness(true)
+		active, known := instance.ActiveHardening()
+		Expect(known).To(BeFalse())
+		Expect(active).To(Equal(hardening.Features{hardening.NoDumpable}))
+
+		const record = "123:1000:mdwe,seccomp-log"
+		instance.RestoreHardeningHandoff(record)
+		pidFile := filepath.Join(instance.PgData, PostgresqlPidFile)
+		Expect(os.WriteFile(pidFile, []byte("123\n/data\n1000\n"), 0o600)).To(Succeed())
+		active, known = instance.ActiveHardening()
+		Expect(known).To(BeTrue())
+		Expect(active).To(Equal(hardening.Features{hardening.NoDumpable, hardening.MDWE, hardening.SeccompLog}))
+		Expect(instance.HardeningHandoff()).To(Equal(record))
+
+		for _, contents := range []string{"124\n/data\n1000\n", "123\n/data\n1001\n", "123\n", "123\n/data\nbad\n"} {
+			Expect(os.WriteFile(pidFile, []byte(contents), 0o600)).To(Succeed())
+			active, known = instance.ActiveHardening()
+			Expect(known).To(BeFalse())
+			Expect(active).To(Equal(hardening.Features{hardening.NoDumpable}))
+			Expect(instance.HardeningHandoff()).To(BeEmpty())
+		}
+		instance.SetCanCheckReadiness(false)
+		active, known = instance.ActiveHardening()
+		Expect(known).To(BeTrue())
+		Expect(active).To(Equal(hardening.Features{hardening.NoDumpable}))
+	})
+})
 
 var _ = Describe("testing primary instance methods", Ordered, func() {
 	tempDir, err := os.MkdirTemp("", "primary")

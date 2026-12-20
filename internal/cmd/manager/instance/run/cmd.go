@@ -90,6 +90,7 @@ func NewCmd() *cobra.Command {
 	var statusPortTLS bool
 	var metricsPortTLS bool
 	var instanceHardening string
+	var hardeningHandoff string
 	var hardeningFeatures hardening.Features
 
 	cmd := &cobra.Command{
@@ -128,6 +129,7 @@ func NewCmd() *cobra.Command {
 
 			instance.PgData = pgData
 			instance.HardeningFeatures = hardeningFeatures
+			instance.RestoreHardeningHandoff(hardeningHandoff)
 			instance.StatusPortTLS = statusPortTLS
 			instance.MetricsPortTLS = metricsPortTLS
 
@@ -189,6 +191,8 @@ func NewCmd() *cobra.Command {
 		"If true it will start a pprof debug http server on localhost:6060. Defaults to false.",
 	)
 	cmd.Flags().StringVar(&instanceHardening, "instance-hardening", "", "Hardening preset or comma-separated features")
+	cmd.Flags().StringVar(&hardeningHandoff, postgres.HardeningHandoffFlag, "", "Postmaster launch record")
+	_ = cmd.Flags().MarkHidden(postgres.HardeningHandoffFlag)
 	cmd.Flags().BoolVar(&statusPortTLS, "status-port-tls", false,
 		"Enable TLS for communicating with the operator")
 	cmd.Flags().BoolVar(&metricsPortTLS, "metrics-port-tls", false,

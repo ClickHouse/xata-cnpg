@@ -302,6 +302,11 @@ func (ws *remoteWebserverEndpoints) pgStatus(w http.ResponseWriter, _ *http.Requ
 		return
 	}
 
+	active, _ := ws.instance.ActiveHardening()
+	for _, feature := range active {
+		status.ActiveHardening = append(status.ActiveHardening, string(feature))
+	}
+
 	// Encode the status as JSON for the operator.
 	log.Trace("Instance status probe succeeding")
 	w.Header().Set("Content-Type", "application/json")

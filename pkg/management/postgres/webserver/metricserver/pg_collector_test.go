@@ -30,6 +30,7 @@ import (
 
 	apiv1 "github.com/xataio/xata-cnpg/api/v1"
 	"github.com/xataio/xata-cnpg/internal/management/cache"
+	"github.com/xataio/xata-cnpg/pkg/management/hardening"
 	"github.com/xataio/xata-cnpg/pkg/management/postgres"
 	postgresconf "github.com/xataio/xata-cnpg/pkg/postgres"
 
@@ -88,6 +89,30 @@ var _ = Describe("test metrics parsing", func() {
 			HaveKeyWithValue("executable_hash", "test-hash"),
 		))
 		Expect(getMetric(metrics, "cnpg_collector_up")).To(BeNil())
+	})
+
+	It("distinguishes configured features from active restrictions before PostgreSQL starts", func() {
+		exporter.instance.SetWaitingForPGData(true)
+		exporter.instance.HardeningFeatures = hardening.Features{hardening.NoDumpable, hardening.Seccomp}
+		registry := prometheus.NewRegistry()
+		registry.MustRegister(exporter)
+		metrics, err := registry.Gather()
+		Expect(err).NotTo(HaveOccurred())
+		metric := getMetric(metrics, "cnpg_instance_hardening_info")
+		Expect(metric).NotTo(BeNil())
+		states := map[string]string{}
+		for _, sample := range metric.GetMetric() {
+			Expect(sample.GetGauge().GetValue()).To(Equal(1.0))
+			labels := map[string]string{}
+			for _, label := range sample.GetLabel() {
+				labels[label.GetName()] = label.GetValue()
+			}
+			states[labels["feature"]] = labels["configured"] + "/" + labels["active"]
+		}
+		Expect(states).To(Equal(map[string]string{
+			"no-dumpable": "true/true", "seccomp": "true/false",
+			"mdwe": "false/false", "seccomp-log": "false/false",
+		}))
 	})
 
 	It("fails if there's no cluster in the cache", func() {
