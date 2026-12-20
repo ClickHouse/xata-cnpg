@@ -94,7 +94,12 @@ var errTransition = errors.New("WAL manager transition in progress")
 
 // Apply publishes WAL readiness independently of backup stanza creation.
 func (b *Broker) Apply(ctx context.Context, c *apiv1.Cluster, content string) (bool, error) {
-	next := configuration(c)
+	return b.apply(ctx, configuration(c), func(drain func() error) (bool, error) {
+		return pgbackrest.WriteConfigAfter(content, b.data, drain)
+	})
+}
+
+func (b *Broker) apply(ctx context.Context, next identity, write func(func() error) (bool, error)) (bool, error) {
 	b.mu.Lock()
 	if b.restoreOnly || b.changing || b.upgrading || b.rewind {
 		b.mu.Unlock()
@@ -103,9 +108,14 @@ func (b *Broker) Apply(ctx context.Context, c *apiv1.Cluster, content string) (b
 	b.changing = true
 	b.mu.Unlock()
 	var applied identity
-	defer func() { b.mu.Lock(); b.applied = applied; b.changing = false; b.mu.Unlock() }()
+	defer func() {
+		b.mu.Lock()
+		b.applied = applied
+		b.changing = false
+		b.mu.Unlock()
+	}()
 
-	changed, err := pgbackrest.WriteConfigAfter(content, b.data, func() error {
+	changed, err := write(func() error {
 		b.mu.Lock()
 		b.applied = identity{}
 		idle := b.idle

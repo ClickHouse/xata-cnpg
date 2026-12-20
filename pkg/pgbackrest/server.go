@@ -83,9 +83,7 @@ func (s *TLSServer) Start(ctx context.Context, runner *Runner) error {
 		return nil
 	}
 
-	args := []string{"--config=" + ConfigFilePath, "server"}
-
-	cmd := runner.command(context.Background(), args...)
+	cmd := runner.serverCommand()
 	if err := cmd.Start(); err != nil {
 		return err
 	}
@@ -103,6 +101,11 @@ func (s *TLSServer) Start(ctx context.Context, runner *Runner) error {
 	go s.monitor(contextLog, cmd.Process, cmd.Wait)
 
 	return nil
+}
+
+// The server outlives the reconcile request and survives manager replacement.
+func (r *Runner) serverCommand() *exec.Cmd {
+	return r.command(context.Background(), "--config="+ConfigFilePath, "server")
 }
 
 func (s *TLSServer) monitor(contextLog log.Logger, process *os.Process, wait func() error) {

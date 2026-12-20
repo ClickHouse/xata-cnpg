@@ -36,7 +36,9 @@ var _ = Describe("pgBackRest dispatch", func() {
 		cluster := &apiv1.Cluster{}
 		cluster.Status.CurrentPrimary = "current"
 		cluster.Spec.Plugins = []apiv1.PluginConfiguration{{Name: "legacy", Enabled: ptr.To(false)}}
-		cluster.Spec.Backup = &apiv1.BackupConfiguration{PgBackRest: &apiv1.PgBackRestConfiguration{Repository: &apiv1.PgBackRestRepository{}}}
+		cluster.Spec.Backup = &apiv1.BackupConfiguration{
+			PgBackRest: &apiv1.PgBackRestConfiguration{Repository: &apiv1.PgBackRestRepository{}},
+		}
 		sentinel := errors.New("push failed")
 		calls := 0
 		push := func(_ context.Context, c *apiv1.Cluster, name string) error {
@@ -45,7 +47,8 @@ var _ = Describe("pgBackRest dispatch", func() {
 			Expect(name).To(Equal("pg_wal/segment"))
 			return sentinel
 		}
-		Expect(Run(context.Background(), "target", "/ignored", cluster, "pg_wal/segment", push)).To(MatchError(errSwitchoverInProgress))
+		err := Run(context.Background(), "target", "/ignored", cluster, "pg_wal/segment", push)
+		Expect(err).To(MatchError(errSwitchoverInProgress))
 		Expect(calls).To(BeZero())
 		Expect(Run(context.Background(), "current", "/ignored", cluster, "pg_wal/segment", push)).To(MatchError(sentinel))
 		Expect(calls).To(Equal(1))

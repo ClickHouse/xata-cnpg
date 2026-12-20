@@ -222,7 +222,11 @@ func WriteConfigAfter(content, pgDataPath string, drain func() error) (bool, err
 		return false, err
 	}
 
-	existing, err := os.ReadFile(ConfigFilePath)
+	return replaceConfig(ConfigFilePath, content, drain)
+}
+
+func replaceConfig(path, content string, drain func() error) (bool, error) {
+	existing, err := os.ReadFile(path) //nolint:gosec // Manager-owned configuration path.
 	if err == nil && string(existing) == content {
 		return false, nil
 	}
@@ -230,7 +234,7 @@ func WriteConfigAfter(content, pgDataPath string, drain func() error) (bool, err
 	if err := drain(); err != nil {
 		return false, err
 	}
-	f, err := os.CreateTemp(filepath.Dir(ConfigFilePath), ".pgbackrest-*")
+	f, err := os.CreateTemp(filepath.Dir(path), ".pgbackrest-*")
 	if err != nil {
 		return false, err
 	}
@@ -245,7 +249,7 @@ func WriteConfigAfter(content, pgDataPath string, drain func() error) (bool, err
 	if closeErr != nil {
 		return false, closeErr
 	}
-	if err := os.Rename(f.Name(), ConfigFilePath); err != nil {
+	if err := os.Rename(f.Name(), path); err != nil { //nolint:gosec // Atomic replacement of the manager config file.
 		return false, err
 	}
 

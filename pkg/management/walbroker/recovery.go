@@ -28,7 +28,9 @@ func (b *Broker) Normal() bool { return b != nil && !b.restoreOnly }
 
 // InstallRecovery checks that the base restore configuration is still in
 // place. A job has no reconciler and cannot replace it through Apply.
-func (b *Broker) InstallRecovery(ctx context.Context, runner *pgbackrest.Runner, stanza, config string) (func(), error) {
+func (b *Broker) InstallRecovery(
+	ctx context.Context, runner *pgbackrest.Runner, stanza, config string,
+) (func(), error) {
 	content, err := os.ReadFile(pgbackrest.ConfigFilePath)
 	if err != nil {
 		return nil, err
