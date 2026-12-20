@@ -45,7 +45,7 @@ type TLSServer struct {
 // Start launches the pgbackrest server as a background subprocess.
 // The server reads its TLS configuration from the pgbackrest config file.
 // This is a no-op if the server is already running.
-func (s *TLSServer) Start(ctx context.Context) error {
+func (s *TLSServer) Start(ctx context.Context, runner *Runner) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -85,7 +85,7 @@ func (s *TLSServer) Start(ctx context.Context) error {
 
 	args := []string{"--config=" + ConfigFilePath, "server"}
 
-	cmd := exec.Command(pgbackrestBinary, args...) // #nosec G204
+	cmd := runner.command(context.Background(), args...)
 	if err := cmd.Start(); err != nil {
 		return err
 	}

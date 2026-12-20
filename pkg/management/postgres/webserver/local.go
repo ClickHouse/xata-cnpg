@@ -38,7 +38,6 @@ import (
 	"github.com/xataio/xata-cnpg/internal/management/cache"
 	"github.com/xataio/xata-cnpg/pkg/management/postgres"
 	"github.com/xataio/xata-cnpg/pkg/management/url"
-	"github.com/xataio/xata-cnpg/pkg/pgbackrest"
 	"github.com/xataio/xata-cnpg/pkg/resources/status"
 )
 
@@ -61,7 +60,7 @@ func NewLocalWebServer(
 		instance:      instance,
 		eventRecorder: recorder,
 
-		recoverability: newRecoverabilityTracker(pgbackrest.Info),
+		recoverability: newRecoverabilityTracker(instance.PgRunner.Info),
 	}
 
 	serveMux := http.NewServeMux()

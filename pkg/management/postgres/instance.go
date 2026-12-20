@@ -38,6 +38,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/xataio/xata-cnpg/pkg/pgbackrest"
+
 	"github.com/blang/semver"
 	"github.com/cloudnative-pg/machinery/pkg/envmap"
 	"github.com/cloudnative-pg/machinery/pkg/execlog"
@@ -137,6 +139,7 @@ var (
 // Instance represent a PostgreSQL instance to be executed
 // in the current environment
 type Instance struct {
+	PgRunner *pgbackrest.Runner
 	// The data directory
 	PgData string
 

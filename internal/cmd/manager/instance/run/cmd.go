@@ -110,6 +110,11 @@ func NewCmd() *cobra.Command {
 				WithClusterName(clusterName).
 				WithNamespace(namespace)
 
+			runner, err := pgbackrest.NewRunner(pgbackrest.DefaultExecutable, os.Environ())
+			if err != nil {
+				return err
+			}
+			instance.PgRunner = runner
 			instance.PgData = pgData
 			instance.StatusPortTLS = statusPortTLS
 			instance.MetricsPortTLS = metricsPortTLS

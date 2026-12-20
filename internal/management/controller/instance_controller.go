@@ -1234,7 +1234,7 @@ func (r *InstanceReconciler) reconcilePgBackRestConfig(ctx context.Context, clus
 		return nil
 	}
 
-	if !pgbackrest.IsAvailable() {
+	if !r.instance.PgRunner.IsAvailable() {
 		return clusterstatus.PatchConditionsWithOptimisticLock(ctx, r.client, cluster, metav1.Condition{
 			Type:    string(apiv1.ConditionContinuousArchiving),
 			Status:  metav1.ConditionFalse,
@@ -1300,7 +1300,7 @@ func (r *InstanceReconciler) reconcilePgBackRestStanza(
 	if !stanzaCreateNeeded(r.pgBackRestStanzaCreated.Load(), stanza) {
 		return nil
 	}
-	if err := pgbackrest.StanzaCreate(ctx, stanza); err != nil {
+	if err := r.instance.PgRunner.StanzaCreate(ctx, stanza); err != nil {
 		return err
 	}
 	r.pgBackRestStanzaCreated.Store(&stanza)
@@ -1316,7 +1316,7 @@ func (r *InstanceReconciler) reconcilePgBackRestTLSServer(ctx context.Context, c
 	}
 
 	if !r.pgBackRestTLSServer.IsRunning() {
-		if err := r.pgBackRestTLSServer.Start(ctx); err != nil {
+		if err := r.pgBackRestTLSServer.Start(ctx, r.instance.PgRunner); err != nil {
 			return fmt.Errorf("starting pgbackrest TLS server: %w", err)
 		}
 		r.pgBackRestReloadPending.Store(false)

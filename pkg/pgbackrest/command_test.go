@@ -77,31 +77,47 @@ func TestCommandError_IsError(t *testing.T) {
 }
 
 func TestErrWALNotFound(t *testing.T) {
-	if ErrWALNotFound.Error() != "WAL segment not found in repository" {
-		t.Errorf("unexpected error message: %s", ErrWALNotFound.Error())
+	// Exit 1 is special only for archive-get, not for arbitrary commands.
+	if errors.Is(&CommandError{Command: "archive-push", ExitCode: 1}, ErrWALNotFound) {
+		t.Fatal("archive-push failure classified as missing WAL")
 	}
 }
 
-func TestArchiveGet_WALNotFound(t *testing.T) {
-	// Simulate a CommandError with exit code 2 (WAL not found)
-	cmdErr := &CommandError{
-		Command:  "archive-get",
-		ExitCode: 2,
-		Stderr:   "WAL segment not found",
+func TestArchiveGetExitCodes(t *testing.T) {
+	dir := t.TempDir()
+	binary := dir + "/pgbackrest"
+	const script = `#!/bin/sh
+[ "$3" = archive-get ] || exit 99
+exit "$STATUS"
+`
+	// #nosec G306 -- executable test fixture.
+	if err := os.WriteFile(binary, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
 	}
 
-	// Verify that exit code 2 maps to ErrWALNotFound
-	var err error = cmdErr
-	if !errors.As(err, &cmdErr) {
-		t.Fatal("expected CommandError")
-	}
-	if cmdErr.ExitCode != 2 {
-		t.Errorf("expected exit code 2, got %d", cmdErr.ExitCode)
-	}
-
-	// Verify ErrWALNotFound is a distinct error
-	if errors.Is(cmdErr, ErrWALNotFound) {
-		t.Error("CommandError should not be ErrWALNotFound directly")
+	for _, status := range []int{0, 1, 2, 27} {
+		t.Run(fmt.Sprintf("exit_%d", status), func(t *testing.T) {
+			runner, err := NewRunner(binary, []string{fmt.Sprintf("STATUS=%d", status)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = runner.ArchiveGet(t.Context(), "source", "00000002.history", dir+"/RECOVERYHISTORY")
+			switch status {
+			case 0:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case 1:
+				if !errors.Is(err, ErrWALNotFound) {
+					t.Fatalf("expected missing history, got %v", err)
+				}
+			default:
+				var cmdErr *CommandError
+				if errors.Is(err, ErrWALNotFound) || !errors.As(err, &cmdErr) || cmdErr.ExitCode != status {
+					t.Fatalf("expected CommandError with status %d, got %v", status, err)
+				}
+			}
+		})
 	}
 }
 

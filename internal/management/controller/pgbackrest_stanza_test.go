@@ -54,13 +54,10 @@ var _ = Describe("pgbackrest stanzaCreateNeeded", func() {
 	})
 })
 
-func TestStanzaInitializationAfterConfigChange(t *testing.T) {
-	dir := t.TempDir()
-	calls := filepath.Join(dir, "calls")
-	fail := filepath.Join(dir, "fail")
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("STANZA_CALLS", calls)
-	t.Setenv("STANZA_FAIL", fail)
+func newStanzaFixture(t *testing.T, dir string) (*InstanceReconciler, *apiv1.Cluster) {
+	t.Helper()
+	t.Setenv("STANZA_CALLS", filepath.Join(dir, "calls"))
+	t.Setenv("STANZA_FAIL", filepath.Join(dir, "fail"))
 	binary := `#!/bin/sh
 printf '%s\n' "$*" >> "$STANZA_CALLS"
 if [ -f "$STANZA_FAIL" ]; then exit 1; fi
@@ -74,7 +71,20 @@ if [ -f "$STANZA_FAIL" ]; then exit 1; fi
 		Status:     apiv1.ClusterStatus{CurrentPrimary: "branch-1"},
 	}
 	r := &InstanceReconciler{instance: postgres.NewInstance().WithPodName("branch-1")}
+	runner, err := pgbackrest.NewRunner(filepath.Join(dir, "pgbackrest"), os.Environ())
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.instance.PgRunner = runner
 	r.pgBackRestStanzaCreated.Store(ptr.To("branch"))
+	return r, cluster
+}
+
+func TestStanzaInitializationAfterConfigChange(t *testing.T) {
+	dir := t.TempDir()
+	calls := filepath.Join(dir, "calls")
+	fail := filepath.Join(dir, "fail")
+	r, cluster := newStanzaFixture(t, dir)
 
 	// An unchanged configuration does not initialize an existing stanza again.
 	if err := r.reconcilePgBackRestStanza(context.Background(), cluster, false); err != nil {
@@ -119,24 +129,12 @@ func TestStanzaInitializationDeferredAfterConfigChange(t *testing.T) {
 		t.Run(reason, func(t *testing.T) {
 			dir := t.TempDir()
 			calls := filepath.Join(dir, "calls")
-			t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-			t.Setenv("STANZA_CALLS", calls)
-			// #nosec G306 -- The fake executable needs owner execute permission inside t.TempDir.
-			if err := os.WriteFile(filepath.Join(dir, "pgbackrest"),
-				[]byte("#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$STANZA_CALLS\"\n"), 0o700); err != nil {
-				t.Fatal(err)
-			}
-			cluster := &apiv1.Cluster{
-				ObjectMeta: metav1.ObjectMeta{Name: "branch"},
-				Status:     apiv1.ClusterStatus{CurrentPrimary: "branch-1"},
-			}
+			r, cluster := newStanzaFixture(t, dir)
 			if reason == "replica" {
 				cluster.Status.CurrentPrimary = "branch-2"
 			} else {
 				cluster.Annotations = map[string]string{utils.PgBackRestSuspended: "enabled"}
 			}
-			r := &InstanceReconciler{instance: postgres.NewInstance().WithPodName("branch-1")}
-			r.pgBackRestStanzaCreated.Store(ptr.To("branch"))
 
 			// A config change must invalidate initialization without writing to the
 			// repository from a replica or a suspended cluster.
