@@ -48,6 +48,9 @@ var deniedSyscalls = []string{
 	"open_by_handle_at", "name_to_handle_at", "personality",
 }
 
+// shmExec is SHM_EXEC from linux/shm.h. x/sys/unix does not define it.
+const shmExec = 0o100000
+
 var allowedSocketFamilies = []uint64{
 	unix.AF_UNIX, unix.AF_INET, unix.AF_INET6, unix.AF_NETLINK,
 }
@@ -63,6 +66,12 @@ func seccompPolicy(action seccomp.Action) seccomp.Policy {
 	// The family checks reject nonzero upper bits. Check the protocol separately
 	// so the equality test for Multipath TCP sees the same value as the kernel.
 	const maxInt32Arg = 1<<32 - 1
+
+	// Match the error that MDWE returns for denied mappings.
+	memAction := action
+	if action == seccomp.ActionErrno {
+		memAction |= seccomp.Action(unix.EACCES)
+	}
 
 	otherFamily := make([]seccomp.Condition, len(allowedSocketFamilies))
 	for i, family := range allowedSocketFamilies {
@@ -90,6 +99,32 @@ func seccompPolicy(action seccomp.Action) seccomp.Policy {
 						{Argument: 0, Operation: seccomp.NotEqual, Value: unix.AF_UNIX},
 					}},
 				},
+			},
+			// MDWE checks each mapping separately. A writable alias can change
+			// the contents of an executable mapping. An old size of zero tells
+			// mremap to duplicate a shared mapping. System V shared memory uses
+			// shmat rather than mmap.
+			{
+				Action: memAction,
+				NamesWithCondtions: []seccomp.NameWithConditions{{
+					Name: "shmat",
+					Conditions: seccomp.ArgumentConditions{
+						{Argument: 2, Operation: seccomp.BitsSet, Value: shmExec},
+					},
+				}, {
+					Name: "mmap",
+					Conditions: seccomp.ArgumentConditions{
+						{Argument: 2, Operation: seccomp.BitsSet, Value: unix.PROT_EXEC},
+						{Argument: 3, Operation: seccomp.BitsSet, Value: unix.MAP_ANONYMOUS},
+						// MAP_SHARED and MAP_SHARED_VALIDATE, not MAP_PRIVATE.
+						{Argument: 3, Operation: seccomp.BitsSet, Value: unix.MAP_SHARED},
+					},
+				}, {
+					Name: "mremap",
+					Conditions: seccomp.ArgumentConditions{
+						{Argument: 1, Operation: seccomp.Equal, Value: 0},
+					},
+				}},
 			},
 		},
 	}

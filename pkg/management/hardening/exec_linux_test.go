@@ -28,6 +28,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"unsafe"
 
 	seccomp "github.com/elastic/go-seccomp-bpf"
 	"golang.org/x/sys/unix"
@@ -54,14 +55,8 @@ var probes = map[string]func() string{
 	"mmap_wx": func() string {
 		return mmapResult(unix.PROT_WRITE|unix.PROT_EXEC, unix.MAP_PRIVATE|unix.MAP_ANONYMOUS)
 	},
-	"mprotect_x": func() string {
-		mem, err := unix.Mmap(-1, 0, pageSize, unix.PROT_READ|unix.PROT_WRITE, unix.MAP_PRIVATE|unix.MAP_ANONYMOUS)
-		if err != nil {
-			return errName(err)
-		}
-		defer func() { _ = unix.Munmap(mem) }()
-		return errName(unix.Mprotect(mem, unix.PROT_READ|unix.PROT_EXEC))
-	},
+	"mprotect_x":        func() string { return mprotectResult(unix.MAP_PRIVATE) },
+	"mprotect_shared_x": func() string { return mprotectResult(unix.MAP_SHARED) },
 	"memfd_create": func() string {
 		fd, err := unix.MemfdCreate("probe", 0)
 		if err == nil {
@@ -74,9 +69,48 @@ var probes = map[string]func() string{
 	"mmap_private_rw": func() string {
 		return mmapResult(unix.PROT_READ|unix.PROT_WRITE, unix.MAP_PRIVATE|unix.MAP_ANONYMOUS)
 	},
+	"mmap_shared_rx": func() string {
+		return mmapResult(unix.PROT_READ|unix.PROT_EXEC, unix.MAP_SHARED|unix.MAP_ANONYMOUS)
+	},
+	"mremap_dup": func() string {
+		mem, err := unix.Mmap(-1, 0, pageSize, unix.PROT_READ|unix.PROT_WRITE, unix.MAP_SHARED|unix.MAP_ANONYMOUS)
+		if err != nil {
+			return errName(err)
+		}
+		defer func() { _ = unix.Munmap(mem) }()
+		// An old size of 0 makes a second mapping of the same pages.
+		addr, _, errno := unix.Syscall6(unix.SYS_MREMAP,
+			uintptr(unsafe.Pointer(&mem[0])), 0, pageSize, unix.MREMAP_MAYMOVE, 0, 0) //nolint:gosec // the mapping address
+		if errno != 0 {
+			return errName(errno)
+		}
+		_, _, _ = unix.Syscall(unix.SYS_MUNMAP, addr, pageSize, 0)
+		return "ok"
+	},
+	"shmat_x": func() string {
+		id, err := unix.SysvShmGet(unix.IPC_PRIVATE, pageSize, unix.IPC_CREAT|0o700)
+		if err != nil {
+			return "unavailable"
+		}
+		defer func() { _, _ = unix.SysvShmCtl(id, unix.IPC_RMID, nil) }()
+		mem, err := unix.SysvShmAttach(id, 0, unix.SHM_RDONLY|shmExec)
+		if err == nil {
+			_ = unix.SysvShmDetach(mem)
+		}
+		return errName(err)
+	},
 }
 
 const pageSize = 4096
+
+func mprotectResult(flags int) string {
+	mem, err := unix.Mmap(-1, 0, pageSize, unix.PROT_READ|unix.PROT_WRITE, flags|unix.MAP_ANONYMOUS)
+	if err != nil {
+		return "mmap: " + errName(err)
+	}
+	defer func() { _ = unix.Munmap(mem) }()
+	return errName(unix.Mprotect(mem, unix.PROT_READ|unix.PROT_EXEC))
+}
 
 func mmapResult(prot, flags int) string {
 	mem, err := unix.Mmap(-1, 0, pageSize, prot, flags)
@@ -210,12 +244,23 @@ func TestExecMDWE(t *testing.T) {
 
 var seccompProbes = []string{"memfd_create", "socket_packet"}
 
-func runSeccompHelper(t *testing.T, feature Feature) map[string]string {
+var memProbes = []string{"mmap_shared_rx", "mremap_dup", "shmat_x"}
+
+func runSeccompHelper(t *testing.T, features ...Feature) map[string]string {
 	t.Helper()
 	if !seccomp.Supported() {
 		t.Skip("the kernel does not support seccomp filters")
 	}
-	return runHelper(t, Features{feature}, "", "EACCES", "EINVAL", "EPERM", "ENOSYS")
+	return runHelper(t, features, "", "EACCES", "EINVAL", "EPERM", "ENOSYS")
+}
+
+func TestExecSharedExecGain(t *testing.T) {
+	t.Run("baseline", func(t *testing.T) {
+		expect(t, runSeccompHelper(t, Seccomp), map[string]string{"mprotect_shared_x": "ok"})
+	})
+	t.Run("strict", func(t *testing.T) {
+		expect(t, runSeccompHelper(t, MDWE, Seccomp), map[string]string{"mprotect_shared_x": "EACCES"})
+	})
 }
 
 func TestExecSeccomp(t *testing.T) {
@@ -225,6 +270,13 @@ func TestExecSeccomp(t *testing.T) {
 		want[name] = "EPERM"
 	}
 	want["mmap_private_rw"] = "ok"
+	for _, name := range memProbes {
+		want[name] = "EACCES"
+	}
+	if results["shmat_x"] == "unavailable" {
+		t.Log("System V shared memory is not available")
+		delete(want, "shmat_x")
+	}
 	expect(t, results, want)
 }
 
@@ -233,7 +285,7 @@ func TestExecSeccompLog(t *testing.T) {
 	results := runSeccompHelper(t, SeccompLog)
 	baseline := runHelper(t, nil, "")
 	want := map[string]string{"no_new_privs": "1", "socket_inet": "ok"}
-	for _, name := range seccompProbes {
+	for _, name := range append(seccompProbes, memProbes...) {
 		want[name] = baseline[name]
 	}
 	expect(t, results, want)
