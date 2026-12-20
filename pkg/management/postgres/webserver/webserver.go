@@ -24,6 +24,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"time"
 
@@ -71,6 +72,7 @@ func (body Response[T]) GetError() error {
 
 // Webserver wraps a webserver to make it a kubernetes Runnable
 type Webserver struct {
+	local    bool
 	server   *http.Server
 	routines []func(ctx context.Context)
 }
@@ -94,6 +96,9 @@ func (ws *Webserver) Start(ctx context.Context) error {
 		if ws.server.TLSConfig != nil {
 			err = ws.server.ListenAndServeTLS("", "")
 		} else {
+			if ws.local {
+				ws.server.BaseContext = func(net.Listener) context.Context { return ctx }
+			}
 			err = ws.server.ListenAndServe()
 		}
 		if err != nil {

@@ -38,8 +38,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/xataio/xata-cnpg/pkg/pgbackrest"
-
 	"github.com/blang/semver"
 	"github.com/cloudnative-pg/machinery/pkg/envmap"
 	"github.com/cloudnative-pg/machinery/pkg/execlog"
@@ -54,6 +52,7 @@ import (
 	"github.com/xataio/xata-cnpg/pkg/management/postgres/logpipe"
 	"github.com/xataio/xata-cnpg/pkg/management/postgres/pool"
 	postgresutils "github.com/xataio/xata-cnpg/pkg/management/postgres/utils"
+	"github.com/xataio/xata-cnpg/pkg/management/walbroker"
 	"github.com/xataio/xata-cnpg/pkg/postgres"
 	"github.com/xataio/xata-cnpg/pkg/specs"
 	"github.com/xataio/xata-cnpg/pkg/utils"
@@ -139,7 +138,7 @@ var (
 // Instance represent a PostgreSQL instance to be executed
 // in the current environment
 type Instance struct {
-	PgRunner *pgbackrest.Runner
+	WAL *walbroker.Broker
 	// The data directory
 	PgData string
 

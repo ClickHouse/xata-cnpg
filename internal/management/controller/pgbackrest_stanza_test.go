@@ -31,6 +31,7 @@ import (
 
 	apiv1 "github.com/xataio/xata-cnpg/api/v1"
 	"github.com/xataio/xata-cnpg/pkg/management/postgres"
+	"github.com/xataio/xata-cnpg/pkg/management/walbroker"
 	"github.com/xataio/xata-cnpg/pkg/pgbackrest"
 	"github.com/xataio/xata-cnpg/pkg/utils"
 
@@ -75,7 +76,7 @@ if [ -f "$STANZA_FAIL" ]; then exit 1; fi
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.instance.PgRunner = runner
+	r.instance.WAL = walbroker.New(runner, r.instance.PgData, r.instance.GetPodName())
 	r.pgBackRestStanzaCreated.Store(ptr.To("branch"))
 	return r, cluster
 }

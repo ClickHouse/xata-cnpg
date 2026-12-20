@@ -28,6 +28,11 @@ const (
 	// LocalPort is the port for only available from Postgres.
 	LocalPort int32 = 8010
 
+	// PathWALArchive and PathWALRestore are local-only manager endpoints.
+	PathWALArchive = "/wal/archive"
+	// PathWALRestore retrieves a file through the local manager.
+	PathWALRestore = "/wal/restore"
+
 	// PostgresMetricsPort is the port for the exporter of PostgreSQL related metrics (HTTP)
 	PostgresMetricsPort int32 = 9187
 
