@@ -30,6 +30,7 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/cloudnative-pg/machinery/pkg/log"
 	jsonpatch "github.com/evanphx/json-patch/v5"
@@ -541,7 +542,16 @@ func InstanceHardening(cluster *apiv1.Cluster) (hardening.Features, error) {
 	if !ok {
 		value = configuration.Current.InstanceHardening
 	}
-	return hardening.Parse(value)
+	features, err := hardening.Parse(value)
+	if err != nil {
+		return nil, err
+	}
+	method := cluster.Spec.PostgresConfiguration.Parameters["io_method"]
+	if features.Has(hardening.Seccomp) && strings.EqualFold(method, "io_uring") {
+		return nil, fmt.Errorf("seccomp denies io_uring: set spec.postgresql.parameters.io_method to worker or sync, "+
+			"or set %s to off or audit", utils.InstanceHardeningAnnotationName)
+	}
+	return features, nil
 }
 
 func buildInstance(

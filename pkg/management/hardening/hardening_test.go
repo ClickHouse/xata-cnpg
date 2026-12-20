@@ -32,12 +32,21 @@ func TestParse(t *testing.T) {
 		wantErr bool
 	}{
 		{in: "", want: nil},
+		{in: "off", want: nil},
+		{in: " audit ", want: Features{NoDumpable, SeccompLog}},
+		{in: "baseline", want: Features{NoDumpable, Seccomp}},
+		{in: "strict", want: Features{NoDumpable, MDWE, Seccomp}},
+		{in: "audit,baseline", wantErr: true},
+		{in: "mdwe,off", wantErr: true},
+		{in: "strict,mdwe", wantErr: true},
 		{in: " , ", want: nil},
 		{in: "no-such-feature", wantErr: true},
 		{in: "mdwe", want: Features{MDWE}},
 		{in: " mdwe ,mdwe,", want: Features{MDWE}},
 		{in: "mdwe,no-such-feature", wantErr: true},
 		{in: "mdwe,no-dumpable", want: Features{NoDumpable, MDWE}},
+		{in: "seccomp,mdwe", want: Features{MDWE, Seccomp}},
+		{in: "seccomp,seccomp-log", wantErr: true},
 	}
 	for _, tt := range tests {
 		got, err := Parse(tt.in)

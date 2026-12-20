@@ -188,7 +188,7 @@ func NewCmd() *cobra.Command {
 		false,
 		"If true it will start a pprof debug http server on localhost:6060. Defaults to false.",
 	)
-	cmd.Flags().StringVar(&instanceHardening, "instance-hardening", "", "Comma-separated hardening features")
+	cmd.Flags().StringVar(&instanceHardening, "instance-hardening", "", "Hardening preset or comma-separated features")
 	cmd.Flags().BoolVar(&statusPortTLS, "status-port-tls", false,
 		"Enable TLS for communicating with the operator")
 	cmd.Flags().BoolVar(&metricsPortTLS, "metrics-port-tls", false,

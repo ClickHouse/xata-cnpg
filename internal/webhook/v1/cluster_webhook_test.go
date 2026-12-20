@@ -46,7 +46,7 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-var _ = DescribeTable("instance hardening on create and update", func(def, override, problem string) {
+var _ = DescribeTable("instance hardening on create and update", func(def, override, method, problem string) {
 	previous := configuration.Current.InstanceHardening
 	DeferCleanup(func() { configuration.Current.InstanceHardening = previous })
 	configuration.Current.InstanceHardening = def
@@ -62,6 +62,9 @@ var _ = DescribeTable("instance hardening on create and update", func(def, overr
 	if override != "absent" {
 		cluster.Annotations = map[string]string{utils.InstanceHardeningAnnotationName: override}
 	}
+	if method != "" {
+		cluster.Spec.PostgresConfiguration.Parameters["io_method"] = method
+	}
 	v := &ClusterCustomValidator{}
 	_, createErr := v.ValidateCreate(context.Background(), cluster)
 	_, updateErr := v.ValidateUpdate(context.Background(), old, cluster)
@@ -73,9 +76,19 @@ var _ = DescribeTable("instance hardening on create and update", func(def, overr
 		}
 	}
 },
-	Entry("unknown feature", "", "typo", "cnpg.io/instanceHardening"),
-	Entry("empty override", "", "", ""),
-	Entry("no default", "", "absent", ""),
+	Entry("unknown preset", "", "typo", "", "cnpg.io/instanceHardening"),
+	Entry("unknown feature", "", "mdwe,typo", "", "unknown hardening feature"),
+	Entry("mixed preset", "", "audit,mdwe", "", "unknown hardening feature"),
+	Entry("conflicting modes", "", "seccomp-log,seccomp", "", "exclude each other"),
+	Entry("baseline", "", "baseline", "io_uring", "worker or sync"),
+	Entry("strict default", "strict", "absent", "io_uring", "off or audit"),
+	Entry("explicit enforcement", "audit", "mdwe,seccomp", "io_uring", "seccomp denies"),
+	Entry("opt out", "strict", "off", "io_uring", ""),
+	Entry("empty override", "baseline", "", "io_uring", ""),
+	Entry("audit override", "baseline", "audit", "io_uring", ""),
+	Entry("log only", "", "seccomp-log", "io_uring", ""),
+	Entry("worker", "", "strict", "worker", ""),
+	Entry("no default", "", "absent", "io_uring", ""),
 )
 
 var _ = Describe("bootstrap methods validation", func() {

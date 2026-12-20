@@ -39,12 +39,20 @@ const (
 	// MDWE prevents writable mappings from becoming executable. It requires
 	// Linux 6.3 or later and disables the PostgreSQL LLVM JIT.
 	MDWE Feature = "mdwe"
+
+	// SeccompLog requests audit records instead of denying matching calls.
+	SeccompLog Feature = "seccomp-log"
+
+	// Seccomp adds a system call deny-list on top of the runtime's profile.
+	Seccomp Feature = "seccomp"
 )
 
 // Use a fixed order so equivalent configurations produce the same Pod spec.
 var features = [...]Feature{
 	NoDumpable,
 	MDWE,
+	SeccompLog,
+	Seccomp,
 }
 
 // All returns every supported feature in application order.
@@ -61,8 +69,20 @@ func (f Feature) subtree() bool {
 // Features lists distinct features in application order.
 type Features []Feature
 
-// Parse reads a comma-separated feature list and ignores empty fields and duplicates.
+// Parse expands a single preset or reads a comma-separated feature list.
+// Lists ignore empty fields and duplicates. A preset cannot be a list item.
 func Parse(s string) (Features, error) {
+	switch strings.TrimSpace(s) {
+	case "", "off":
+		return nil, nil
+	case "audit":
+		return Features{NoDumpable, SeccompLog}, nil
+	case "baseline":
+		return Features{NoDumpable, Seccomp}, nil
+	case "strict":
+		return Features{NoDumpable, MDWE, Seccomp}, nil
+	}
+
 	var set Features
 	for name := range strings.SplitSeq(s, ",") {
 		name = strings.TrimSpace(name)
@@ -75,6 +95,9 @@ func Parse(s string) (Features, error) {
 		if !set.Has(Feature(name)) {
 			set = append(set, Feature(name))
 		}
+	}
+	if set.Has(Seccomp) && set.Has(SeccompLog) {
+		return nil, fmt.Errorf("hardening features %q and %q exclude each other", Seccomp, SeccompLog)
 	}
 
 	var result Features

@@ -61,6 +61,10 @@ func apply(f Feature) error {
 	switch f {
 	case MDWE:
 		return applyMDWE()
+	case SeccompLog:
+		return applySeccomp(true)
+	case Seccomp:
+		return applySeccomp(false)
 	default:
 		return errors.New("feature does not apply to the PostgreSQL process tree")
 	}

@@ -84,15 +84,28 @@ var _ = Describe("Pod upgrade", Ordered, func() {
 		Expect(rollout.required).To(BeFalse())
 	})
 
-	It("keeps the pod spec unchanged for an empty hardening override", func(ctx SpecContext) {
+	It("rolls pods only when the effective hardening features change", func(ctx SpecContext) {
 		pod, err := specs.NewInstance(ctx, cluster, 1, true)
 		Expect(err).NotTo(HaveOccurred())
 		status := postgres.PostgresqlStatus{Pod: pod, IsPodReady: true, ExecutableHash: "test_hash"}
-		cluster.Annotations = map[string]string{utils.InstanceHardeningAnnotationName: ""}
+		configuration.Current.InstanceHardening = "baseline"
+		Expect(isInstanceNeedingRollout(ctx, status, &cluster).required).To(BeTrue())
+
+		cluster.Annotations = map[string]string{utils.InstanceHardeningAnnotationName: "off"}
 		disabled, err := specs.NewInstance(ctx, cluster, 1, true)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(disabled.Spec).To(Equal(pod.Spec))
 		Expect(isInstanceNeedingRollout(ctx, status, &cluster).required).To(BeFalse())
+
+		cluster.Annotations[utils.InstanceHardeningAnnotationName] = "audit"
+		Expect(isInstanceNeedingRollout(ctx, status, &cluster).required).To(BeTrue())
+		status.Pod, err = specs.NewInstance(ctx, cluster, 1, true)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(status.Pod.Spec.Containers[0].Command).To(ContainElement("--instance-hardening=no-dumpable,seccomp-log"))
+		cluster.Annotations[utils.InstanceHardeningAnnotationName] = "seccomp-log,no-dumpable"
+		Expect(isInstanceNeedingRollout(ctx, status, &cluster).required).To(BeFalse())
+		cluster.Annotations[utils.InstanceHardeningAnnotationName] = "off"
+		Expect(isInstanceNeedingRollout(ctx, status, &cluster).required).To(BeTrue())
 	})
 
 	It("requires rollout when running a different image name", func(ctx SpecContext) {
