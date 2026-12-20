@@ -1212,7 +1212,12 @@ func (instance *Instance) Rewind(ctx context.Context) error {
 
 	pgRewindCmd := exec.Command(pgRewindName, options...) // #nosec
 	pgRewindCmd.Env = instance.buildPostgresEnv()
+	release, err := instance.WAL.BeginRewind()
+	if err != nil {
+		return err
+	}
 	err = execlog.RunStreaming(pgRewindCmd, pgRewindName)
+	release()
 	if err != nil {
 		contextLogger.Error(err, "Failed to execute pg_rewind", "options", options)
 		return fmt.Errorf("error executing pg_rewind: %w", err)

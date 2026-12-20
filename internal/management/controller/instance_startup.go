@@ -127,7 +127,7 @@ func (r *InstanceReconciler) verifyPgDataCoherenceForPrimary(ctx context.Context
 		}
 
 		// We archive every WAL that have not been archived from the latest postmaster invocation.
-		if err := archiver.ArchiveAllReadyWALs(ctx, cluster, r.instance.PgData); err != nil {
+		if err := archiver.ArchiveAllReadyWALs(ctx, cluster, r.instance.PgData, r.instance.WAL.DrainPush); err != nil {
 			var missingPluginError archiver.ErrMissingWALArchiverPlugin
 			if errors.As(err, &missingPluginError) {
 				// The instance initialization resulted in a fatal error.

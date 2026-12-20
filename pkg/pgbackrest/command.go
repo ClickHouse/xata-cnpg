@@ -334,40 +334,7 @@ func (r *Runner) ArchiveGet(ctx context.Context, stanzaName string, walName stri
 	return err
 }
 
-// Temporary adapters for the WAL and restore entrypoints.
-func ArchivePush(ctx context.Context, s, p string) error {
-	path, err := exec.LookPath(pgbackrestBinary)
-	if err != nil {
-		return err
-	}
-	r, err := NewRunner(path, os.Environ())
-	if err != nil {
-		return err
-	}
-	return r.ArchivePush(ctx, s, p)
-}
-func ArchiveGet(ctx context.Context, s, n, p string) error {
-	path, err := exec.LookPath(pgbackrestBinary)
-	if err != nil {
-		return err
-	}
-	r, err := NewRunner(path, os.Environ())
-	if err != nil {
-		return err
-	}
-	return r.ArchiveGet(ctx, s, n, p)
-}
-func StanzaCreate(ctx context.Context, s string) error {
-	path, err := exec.LookPath(pgbackrestBinary)
-	if err != nil {
-		return err
-	}
-	r, err := NewRunner(path, os.Environ())
-	if err != nil {
-		return err
-	}
-	return r.StanzaCreate(ctx, s)
-}
+// Restore is the temporary base restore adapter.
 func Restore(ctx context.Context, s, p, l, role string) error {
 	path, err := exec.LookPath(pgbackrestBinary)
 	if err != nil {
