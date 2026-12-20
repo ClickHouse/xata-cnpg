@@ -194,6 +194,9 @@ const (
 	// CoredumpFilter stores the value defined by the user to set in /proc/self/coredump_filter
 	CoredumpFilter = MetadataNamespace + "/coredumpFilter"
 
+	// InstanceHardeningAnnotationName overrides the operator default for instance hardening.
+	InstanceHardeningAnnotationName = MetadataNamespace + "/instanceHardening"
+
 	// PgControldataAnnotationName is the name of the annotation containing the pg_controldata output of the cluster
 	PgControldataAnnotationName = MetadataNamespace + "/pgControldata"
 

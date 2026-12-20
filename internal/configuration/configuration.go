@@ -175,6 +175,9 @@ type Data struct {
 
 	// DrainTaints is a list of taints the operator will watch and treat as Unschedule
 	DrainTaints []string `json:"drainTaints" env:"DRAIN_TAINTS"`
+
+	// InstanceHardening sets the default feature list for instance pods.
+	InstanceHardening string `json:"instanceHardening" env:"INSTANCE_HARDENING"`
 }
 
 // Current is the configuration used by the operator

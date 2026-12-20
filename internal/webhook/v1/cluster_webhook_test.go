@@ -38,11 +38,44 @@ import (
 	"k8s.io/utils/ptr"
 
 	apiv1 "github.com/xataio/xata-cnpg/api/v1"
+	"github.com/xataio/xata-cnpg/internal/configuration"
 	"github.com/xataio/xata-cnpg/pkg/utils"
 	"github.com/xataio/xata-cnpg/pkg/versions"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+)
+
+var _ = DescribeTable("instance hardening on create and update", func(def, override, problem string) {
+	previous := configuration.Current.InstanceHardening
+	DeferCleanup(func() { configuration.Current.InstanceHardening = previous })
+	configuration.Current.InstanceHardening = def
+	cluster := &apiv1.Cluster{
+		ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "default"},
+		Spec: apiv1.ClusterSpec{
+			ImageName: "postgres:18", Instances: 1,
+			StorageConfiguration: apiv1.StorageConfiguration{Size: "1Gi"},
+		},
+	}
+	cluster.Default()
+	old := cluster.DeepCopy()
+	if override != "absent" {
+		cluster.Annotations = map[string]string{utils.InstanceHardeningAnnotationName: override}
+	}
+	v := &ClusterCustomValidator{}
+	_, createErr := v.ValidateCreate(context.Background(), cluster)
+	_, updateErr := v.ValidateUpdate(context.Background(), old, cluster)
+	for _, err := range []error{createErr, updateErr} {
+		if problem == "" {
+			Expect(err).NotTo(HaveOccurred())
+		} else {
+			Expect(err).To(MatchError(ContainSubstring(problem)))
+		}
+	}
+},
+	Entry("unknown feature", "", "typo", "cnpg.io/instanceHardening"),
+	Entry("empty override", "", "", ""),
+	Entry("no default", "", "absent", ""),
 )
 
 var _ = Describe("bootstrap methods validation", func() {

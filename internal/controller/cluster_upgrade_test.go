@@ -84,6 +84,17 @@ var _ = Describe("Pod upgrade", Ordered, func() {
 		Expect(rollout.required).To(BeFalse())
 	})
 
+	It("keeps the pod spec unchanged for an empty hardening override", func(ctx SpecContext) {
+		pod, err := specs.NewInstance(ctx, cluster, 1, true)
+		Expect(err).NotTo(HaveOccurred())
+		status := postgres.PostgresqlStatus{Pod: pod, IsPodReady: true, ExecutableHash: "test_hash"}
+		cluster.Annotations = map[string]string{utils.InstanceHardeningAnnotationName: ""}
+		disabled, err := specs.NewInstance(ctx, cluster, 1, true)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(disabled.Spec).To(Equal(pod.Spec))
+		Expect(isInstanceNeedingRollout(ctx, status, &cluster).required).To(BeFalse())
+	})
+
 	It("requires rollout when running a different image name", func(ctx SpecContext) {
 		pod, err := specs.NewInstance(ctx, cluster, 1, true)
 		Expect(err).ToNot(HaveOccurred())
