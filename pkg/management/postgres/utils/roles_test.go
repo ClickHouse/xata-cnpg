@@ -23,6 +23,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 
 	"github.com/DATA-DOG/go-sqlmock"
 
@@ -79,34 +80,67 @@ var _ = Describe("Credentials management functions", func() {
 		Expect(DisableSuperuserPassword(db)).To(Succeed())
 	})
 
-	It("can set the password for a PostgreSQL role", func(ctx context.Context) {
-		expectSuppressedLogging(mock)
-		mock.ExpectExec("ALTER ROLE \"testuser\" WITH PASSWORD 'testpassword'").
-			WillReturnResult(sqlmock.NewResult(0, 0))
-		mock.ExpectCommit()
-		mock.ExpectExec("RESET log_transaction_sample_rate").WillReturnResult(sqlmock.NewResult(0, 0))
-		Expect(SetUserPassword(ctx, "testuser", "testpassword", db)).To(Succeed())
-	})
+	It("forwards an already encrypted password unchanged", func(ctx context.Context) {
+		const scramHash = "SCRAM-SHA-256$4096:Y2F2YWxjYW50aQ==$" +
+			"eCIyo2QEZvwlcMThm1zwQDPnw0jOHlCapCE+QFpHsGs=:" +
+			"YKhSEcd4QiX3SBzmtTOHHA/9yaTBGJWAMMw7+92OyHM="
 
-	It("will correctly escape the password if needed", func(ctx context.Context) {
 		expectSuppressedLogging(mock)
-		mock.ExpectExec("ALTER ROLE \"testuser\" WITH PASSWORD 'this \"is\" weird but ''possible'''").
+		mock.ExpectExec(fmt.Sprintf("ALTER ROLE \"testuser\" WITH PASSWORD '%s'", scramHash)).
 			WillReturnResult(sqlmock.NewResult(0, 0))
 		mock.ExpectCommit()
 		mock.ExpectExec("RESET log_transaction_sample_rate").WillReturnResult(sqlmock.NewResult(0, 0))
-		Expect(SetUserPassword(ctx, "testuser", "this \"is\" weird but 'possible'", db)).To(Succeed())
+		Expect(SetUserPassword(ctx, "testuser", scramHash, false, db)).To(Succeed())
 	})
 
 	It("will rollback setting of the password if there is an error", func(ctx context.Context) {
+		const scramHash = "SCRAM-SHA-256$4096:Y2F2YWxjYW50aQ==$" +
+			"eCIyo2QEZvwlcMThm1zwQDPnw0jOHlCapCE+QFpHsGs=:" +
+			"YKhSEcd4QiX3SBzmtTOHHA/9yaTBGJWAMMw7+92OyHM="
+
 		expectSuppressedLogging(mock)
 		dbError := errors.New("kaboom")
-		mock.ExpectExec("ALTER ROLE \"testuser\" WITH PASSWORD 'this \"is\" weird but ''possible'''").
+		mock.ExpectExec(fmt.Sprintf("ALTER ROLE \"testuser\" WITH PASSWORD '%s'", scramHash)).
 			WillReturnError(dbError)
 		mock.ExpectRollback()
 		mock.ExpectExec("RESET log_transaction_sample_rate").WillReturnResult(sqlmock.NewResult(0, 0))
-		err := SetUserPassword(ctx, "testuser", "this \"is\" weird but 'possible'", db)
+		err := SetUserPassword(ctx, "testuser", scramHash, false, db)
 		Expect(err).To(HaveOccurred())
 		Expect(err).To(MatchError(dbError))
+	})
+
+	It("SCRAM-encodes a plaintext password before sending it", func(ctx context.Context) {
+		// The shared helper expects literal statements, the password one is a regexp
+		literalOrRegexp := sqlmock.QueryMatcherFunc(func(expectedSQL, actualSQL string) error {
+			if err := sqlmock.QueryMatcherEqual.Match(expectedSQL, actualSQL); err == nil {
+				return nil
+			}
+			return sqlmock.QueryMatcherRegexp.Match(expectedSQL, actualSQL)
+		})
+		regexDB, regexMock, err := sqlmock.New(sqlmock.QueryMatcherOption(literalOrRegexp))
+		Expect(err).ToNot(HaveOccurred())
+
+		expectSuppressedLogging(regexMock)
+		regexMock.ExpectExec(`ALTER ROLE "testuser" WITH PASSWORD 'SCRAM-SHA-256\$.+'`).
+			WillReturnResult(sqlmock.NewResult(0, 0))
+		regexMock.ExpectCommit()
+		regexMock.ExpectExec("RESET log_transaction_sample_rate").WillReturnResult(sqlmock.NewResult(0, 0))
+		regexMock.ExpectClose()
+
+		Expect(SetUserPassword(ctx, "testuser", "hunter2", false, regexDB)).To(Succeed())
+		Expect(regexDB.Close()).To(Succeed())
+		Expect(regexMock.ExpectationsWereMet()).To(Succeed())
+	})
+
+	It("forwards the password literal unchanged when passthrough is enabled", func(ctx context.Context) {
+		const cleartext = "hunter2"
+
+		expectSuppressedLogging(mock)
+		mock.ExpectExec(fmt.Sprintf("ALTER ROLE \"testuser\" WITH PASSWORD '%s'", cleartext)).
+			WillReturnResult(sqlmock.NewResult(0, 0))
+		mock.ExpectCommit()
+		mock.ExpectExec("RESET log_transaction_sample_rate").WillReturnResult(sqlmock.NewResult(0, 0))
+		Expect(SetUserPassword(ctx, "testuser", cleartext, true, db)).To(Succeed())
 	})
 })
 
