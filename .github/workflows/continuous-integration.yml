@@ -753,11 +753,10 @@ jobs:
             --reproducible
 
       # XATA: Keep chart publication after the image build and manifest push.
-      # Charts stay in the xataio org's GHCR, which this repo's GITHUB_TOKEN cannot write.
       - name: Login to GHCR (Helm)
         if: env.PUSH == 'true'
         run: |
-          echo "${{ secrets.XATAIO_GHCR_RW_TOKEN }}" | helm registry login ghcr.io -u ${{ github.actor }} --password-stdin
+          echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login ghcr.io -u ${{ github.actor }} --password-stdin
 
       - name: Push Helm chart
         if: env.PUSH == 'true'
@@ -765,6 +764,19 @@ jobs:
         run: |
           make inject-tags IMAGE="390402546598.dkr.ecr.us-east-1.amazonaws.com/cloudnative-pg" TAG="${{ env.IMAGE_TAG }}"
           make push-charts VERSION="${{ env.IMAGE_TAG }}"
+
+      # This repo's GITHUB_TOKEN cannot write to the xataio org. helm keeps one credential per
+      # host, so this login replaces the GITHUB_TOKEN login for ghcr.io.
+      - name: Login to xataio GHCR (Helm)
+        if: env.PUSH == 'true'
+        run: |
+          echo "${{ secrets.XATAIO_GHCR_RW_TOKEN }}" | helm registry login ghcr.io -u ${{ github.actor }} --password-stdin
+
+      - name: Push Helm chart to xataio GHCR
+        if: env.PUSH == 'true'
+        working-directory: charts
+        run: |
+          make push-charts CHART_REGISTRY=oci://ghcr.io/xataio/xata-cnpg/charts VERSION="${{ env.IMAGE_TAG }}"
 
       - name: Push Helm chart to ClickHouse ECR
         if: env.PUSH == 'true'
