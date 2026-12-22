@@ -209,6 +209,11 @@ func ensureWorkingDirectories(pgDataPath string) error {
 // directories on the PGDATA volume.
 // Returns true if the file content changed, false if it was already up to date.
 func WriteConfigFile(content, pgDataPath string) (bool, error) {
+	return WriteConfigAfter(content, pgDataPath, func() error { return nil })
+}
+
+// WriteConfigAfter drains active WAL commands only when the file changes.
+func WriteConfigAfter(content, pgDataPath string, drain func() error) (bool, error) {
 	if err := os.MkdirAll(filepath.Dir(ConfigFilePath), 0o700); err != nil {
 		return false, fmt.Errorf("creating directory %s: %w", filepath.Dir(ConfigFilePath), err)
 	}
@@ -217,13 +222,35 @@ func WriteConfigFile(content, pgDataPath string) (bool, error) {
 		return false, err
 	}
 
-	existing, err := os.ReadFile(ConfigFilePath)
+	return replaceConfig(ConfigFilePath, content, drain)
+}
+
+func replaceConfig(path, content string, drain func() error) (bool, error) {
+	existing, err := os.ReadFile(path) //nolint:gosec // Manager-owned configuration path.
 	if err == nil && string(existing) == content {
 		return false, nil
 	}
 
-	if err := os.WriteFile(ConfigFilePath, []byte(content), 0o600); err != nil {
-		return false, fmt.Errorf("writing config file %s: %w", ConfigFilePath, err)
+	if err := drain(); err != nil {
+		return false, err
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), ".pgbackrest-*")
+	if err != nil {
+		return false, err
+	}
+	defer func() {
+		_ = os.Remove(f.Name()) //nolint:gosec // Temp file created in the config directory.
+	}()
+	_, writeErr := f.WriteString(content)
+	closeErr := f.Close()
+	if writeErr != nil {
+		return false, writeErr
+	}
+	if closeErr != nil {
+		return false, closeErr
+	}
+	if err := os.Rename(f.Name(), path); err != nil { //nolint:gosec // Atomic replacement of the manager config file.
+		return false, err
 	}
 
 	return true, nil

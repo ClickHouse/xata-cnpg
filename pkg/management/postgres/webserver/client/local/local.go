@@ -32,12 +32,14 @@ type Client interface {
 }
 
 type localClient struct {
-	cache   CacheClient
+	cache   *cacheClientImpl
 	cluster ClusterClient
 }
 
 // NewClient returns a new instance of Client
-func NewClient() Client {
+func NewClient() Client { return newLocalClient() }
+
+func newLocalClient() *localClient {
 	const connectionTimeout = 2 * time.Second
 	const requestTimeout = 30 * time.Second
 

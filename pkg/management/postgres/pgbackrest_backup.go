@@ -351,7 +351,7 @@ func (b *PgBackRestBackupCommand) waitForAppliedConfig(ctx context.Context) erro
 // status is checked explicitly.
 func (b *PgBackRestBackupCommand) waitForStanza(ctx context.Context, stanza string) error {
 	for attempt := 1; attempt <= stanzaWaitAttempts; attempt++ {
-		info, err := pgbackrest.Info(ctx, stanza)
+		info, err := b.Instance.WAL.Runner().Info(ctx, stanza)
 		if err == nil {
 			if !info.StanzaMissing() {
 				return nil
@@ -389,7 +389,7 @@ func (b *PgBackRestBackupCommand) runBackupWithRetry(
 			return ctxErr
 		}
 
-		err = pgbackrest.Backup(ctx, stanza, backupType, annotation)
+		err = b.Instance.WAL.Runner().Backup(ctx, stanza, backupType, annotation)
 		if err == nil {
 			return nil
 		}
@@ -422,7 +422,7 @@ func (b *PgBackRestBackupCommand) pollProgress(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			stanza, err := pgbackrest.Info(ctx, b.Cluster.GetPgBackRestStanzaName())
+			stanza, err := b.Instance.WAL.Runner().Info(ctx, b.Cluster.GetPgBackRestStanzaName())
 			if err != nil {
 				b.Log.Info("Progress poll: pgbackrest info failed", "err", err)
 				continue
@@ -453,7 +453,7 @@ func (b *PgBackRestBackupCommand) populateBackupDetails(ctx context.Context) {
 	var err error
 
 	for attempt := 1; attempt <= 3; attempt++ {
-		stanza, err = pgbackrest.Info(ctx, b.Cluster.GetPgBackRestStanzaName())
+		stanza, err = b.Instance.WAL.Runner().Info(ctx, b.Cluster.GetPgBackRestStanzaName())
 		if err == nil {
 			break
 		}

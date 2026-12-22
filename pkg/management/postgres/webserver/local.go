@@ -38,7 +38,6 @@ import (
 	"github.com/xataio/xata-cnpg/internal/management/cache"
 	"github.com/xataio/xata-cnpg/pkg/management/postgres"
 	"github.com/xataio/xata-cnpg/pkg/management/url"
-	"github.com/xataio/xata-cnpg/pkg/pgbackrest"
 	"github.com/xataio/xata-cnpg/pkg/resources/status"
 )
 
@@ -61,22 +60,25 @@ func NewLocalWebServer(
 		instance:      instance,
 		eventRecorder: recorder,
 
-		recoverability: newRecoverabilityTracker(pgbackrest.Info),
+		recoverability: newRecoverabilityTracker(instance.WAL.Runner().Info),
 	}
 
 	serveMux := http.NewServeMux()
+	serveMux.HandleFunc(url.PathWALArchive, endpoints.wal)
+	serveMux.HandleFunc(url.PathWALRestore, endpoints.wal)
 	serveMux.HandleFunc(url.PathCache, endpoints.serveCache)
 	serveMux.HandleFunc(url.PathPgBackup, endpoints.requestBackup)
 	serveMux.HandleFunc(url.PathWALArchiveStatusCondition, endpoints.setWALArchiveStatusCondition)
 
 	server := &http.Server{
-		Addr:              fmt.Sprintf("localhost:%d", url.LocalPort),
+		Addr:              fmt.Sprintf("127.0.0.1:%d", url.LocalPort),
 		Handler:           serveMux,
 		ReadHeaderTimeout: DefaultReadTimeout,
 		ReadTimeout:       DefaultReadTimeout,
 	}
 
 	webserver := NewWebServer(server)
+	webserver.local = true
 
 	return webserver, nil
 }
@@ -90,6 +92,7 @@ func (ws *localWebserverEndpoints) serveCache(w http.ResponseWriter, r *http.Req
 	var js []byte
 	switch requestedObject {
 	case cache.ClusterKey:
+		w.Header().Set("X-CNPG-Pod-Name", ws.instance.GetPodName())
 		cluster, err := ws.getCluster(r.Context())
 		if apierrs.IsNotFound(err) {
 			w.WriteHeader(http.StatusNotFound)
@@ -191,7 +194,7 @@ func (ws *localWebserverEndpoints) requestBackup(w http.ResponseWriter, r *http.
 		_, _ = fmt.Fprint(w, "OK")
 
 	case apiv1.BackupMethodPgBackRest:
-		if cluster.Spec.Backup == nil || !cluster.Spec.Backup.IsPgBackRestConfigured() {
+		if !ws.instance.WAL.Normal() || cluster.Spec.Backup == nil || !cluster.Spec.Backup.IsPgBackRestConfigured() {
 			http.Error(w, "pgBackRest backup not configured in the cluster", http.StatusConflict)
 			return
 		}
@@ -335,7 +338,7 @@ func (ws *localWebserverEndpoints) setWALArchiveStatusCondition(w http.ResponseW
 	var modifier status.Modifier
 	now := time.Now()
 	var stanza string
-	if cluster.Spec.Backup.IsPgBackRestConfigured() {
+	if ws.instance.WAL.Normal() && cluster.Spec.Backup.IsPgBackRestConfigured() {
 		stanza = cluster.GetPgBackRestStanzaName()
 	}
 	if ws.recoverability.due(archiveInput{

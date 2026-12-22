@@ -32,6 +32,7 @@ import (
 	apiv1 "github.com/xataio/xata-cnpg/api/v1"
 	"github.com/xataio/xata-cnpg/internal/cnpi/plugin/repository"
 	"github.com/xataio/xata-cnpg/pkg/management/postgres"
+	"github.com/xataio/xata-cnpg/pkg/pgbackrest"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -54,7 +55,7 @@ func (r *fakeCertificateRefresher) RefreshSecrets(context.Context, *apiv1.Cluste
 	return r.changed, r.err
 }
 
-func (s *fakePgBackRestTLSServer) Start(context.Context) error {
+func (s *fakePgBackRestTLSServer) Start(context.Context, *pgbackrest.Runner) error {
 	s.startCalls++
 	if s.startErr == nil {
 		s.running = true
@@ -74,7 +75,7 @@ func (s *fakePgBackRestTLSServer) IsRunning() bool {
 var _ = Describe("pgbackrest TLS server configuration", func() {
 	It("reloads a running server when the configuration changes", func() {
 		server := &fakePgBackRestTLSServer{running: true}
-		reconciler := &InstanceReconciler{pgBackRestTLSServer: server}
+		reconciler := &InstanceReconciler{instance: postgres.NewInstance(), pgBackRestTLSServer: server}
 
 		err := reconciler.reconcilePgBackRestTLSServer(context.Background(), true)
 
@@ -86,7 +87,7 @@ var _ = Describe("pgbackrest TLS server configuration", func() {
 
 	It("does not reload a running server when the configuration is unchanged", func() {
 		server := &fakePgBackRestTLSServer{running: true}
-		reconciler := &InstanceReconciler{pgBackRestTLSServer: server}
+		reconciler := &InstanceReconciler{instance: postgres.NewInstance(), pgBackRestTLSServer: server}
 
 		err := reconciler.reconcilePgBackRestTLSServer(context.Background(), false)
 
@@ -97,7 +98,7 @@ var _ = Describe("pgbackrest TLS server configuration", func() {
 
 	It("starts a stopped server with the current configuration", func() {
 		server := &fakePgBackRestTLSServer{}
-		reconciler := &InstanceReconciler{pgBackRestTLSServer: server}
+		reconciler := &InstanceReconciler{instance: postgres.NewInstance(), pgBackRestTLSServer: server}
 
 		err := reconciler.reconcilePgBackRestTLSServer(context.Background(), true)
 
@@ -110,7 +111,7 @@ var _ = Describe("pgbackrest TLS server configuration", func() {
 	It("retries a failed reload after the file stops reporting a change", func() {
 		reloadErr := errors.New("reload failed")
 		server := &fakePgBackRestTLSServer{running: true, reloadErr: reloadErr}
-		reconciler := &InstanceReconciler{pgBackRestTLSServer: server}
+		reconciler := &InstanceReconciler{instance: postgres.NewInstance(), pgBackRestTLSServer: server}
 
 		err := reconciler.reconcilePgBackRestTLSServer(context.Background(), true)
 		Expect(err).To(MatchError(ContainSubstring(reloadErr.Error())))
@@ -127,7 +128,7 @@ var _ = Describe("pgbackrest TLS server configuration", func() {
 	It("retries a failed start", func() {
 		startErr := errors.New("start failed")
 		server := &fakePgBackRestTLSServer{startErr: startErr}
-		reconciler := &InstanceReconciler{pgBackRestTLSServer: server}
+		reconciler := &InstanceReconciler{instance: postgres.NewInstance(), pgBackRestTLSServer: server}
 
 		err := reconciler.reconcilePgBackRestTLSServer(context.Background(), true)
 		Expect(err).To(MatchError(ContainSubstring(startErr.Error())))

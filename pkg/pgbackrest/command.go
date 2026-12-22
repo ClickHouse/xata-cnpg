@@ -26,7 +26,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
 	"regexp"
 	"strings"
@@ -50,14 +49,14 @@ const (
 // IsAvailable checks if the pgbackrest binary is present in the container. This
 // is needed so the reconciler does not keep retrying to create a stanza in an
 // image without pgbackrest.
-func IsAvailable() bool {
-	_, err := exec.LookPath(pgbackrestBinary)
+func (r *Runner) IsAvailable() bool {
+	_, err := exec.LookPath(r.executable)
 	return err == nil
 }
 
-// ErrWALNotFound is returned by ArchiveGet when the requested WAL segment
-// does not exist in the repository. This is a normal condition — PostgreSQL
-// uses it to stop recovery or fall back to streaming replication.
+// ErrWALNotFound means pgBackRest archive-get exited with status 1: the
+// requested WAL segment or history file is absent. pgBackRest errors start
+// at 25. The manager CLI reports a missing file with its own exit code.
 var ErrWALNotFound = errors.New("WAL segment not found in repository")
 
 // IsStanzaMissingFromRepo checks whether a pgbackrest error indicates that
@@ -205,37 +204,9 @@ func RepositoryRoleARN(repo *apiv1.PgBackRestRepository) (string, error) {
 	return repo.S3.RoleARN, nil
 }
 
-// roleARNEnv returns the environment entries that make pgbackrest assume
-// roleARN, or nil when it is empty.
-func roleARNEnv(roleARN string) []string {
-	if roleARN == "" {
-		return nil
-	}
-	return []string{"AWS_ROLE_ARN=" + roleARN}
-}
-
-// ArchiveGetCommand returns the restore_command that fetches WAL from the
-// stanza. A non-empty roleARN must come from RepositoryRoleARN.
-func ArchiveGetCommand(stanzaName, roleARN string) string {
-	command := fmt.Sprintf(
-		"pgbackrest --config=%s --stanza=%s archive-get %%f \"%%p\"",
-		ConfigFilePath, stanzaName,
-	)
-	if env := roleARNEnv(roleARN); env != nil {
-		command = strings.Join(env, " ") + " " + command
-	}
-	return command
-}
-
 // runPgBackRest executes a pgbackrest command with the given arguments.
 // It captures stderr and maps exit codes to appropriate error types.
-func runPgBackRest(ctx context.Context, args ...string) error {
-	return runPgBackRestWithEnv(ctx, nil, args...)
-}
-
-// runPgBackRestWithEnv is runPgBackRest with extra environment entries that
-// override the inherited ones.
-func runPgBackRestWithEnv(ctx context.Context, env []string, args ...string) error {
+func (r *Runner) runPgBackRest(ctx context.Context, args ...string) error {
 	contextLog := log.FromContext(ctx)
 
 	// Prepend the config file flag
@@ -243,10 +214,7 @@ func runPgBackRestWithEnv(ctx context.Context, env []string, args ...string) err
 
 	contextLog.Debug("Running pgbackrest command", "args", fullArgs)
 
-	cmd := exec.CommandContext(ctx, pgbackrestBinary, fullArgs...) // #nosec G204
-	if len(env) > 0 {
-		cmd.Env = append(os.Environ(), env...)
-	}
+	cmd := r.command(ctx, fullArgs...)
 	var output bytes.Buffer
 	cmd.Stdout = &output
 	cmd.Stderr = &output
@@ -286,22 +254,22 @@ func runPgBackRestWithEnv(ctx context.Context, env []string, args ...string) err
 // file in PGDATA instead). PGDATA is guaranteed to exist at this point because
 // the instance Pod is only created after the bootstrap Job (initdb/restore)
 // completes and writes PGDATA to the PVC.
-func StanzaCreate(ctx context.Context, stanzaName string) error {
+func (r *Runner) StanzaCreate(ctx context.Context, stanzaName string) error {
 	contextLog := log.FromContext(ctx)
 	contextLog.Info("Creating pgbackrest stanza", "stanza", stanzaName)
 
-	return runPgBackRest(ctx, "--stanza="+stanzaName, "stanza-create", "--no-online")
+	return r.runPgBackRest(ctx, "--stanza="+stanzaName, "stanza-create", "--no-online")
 }
 
 // ArchivePush archives a WAL file to the pgbackrest repository.
-func ArchivePush(ctx context.Context, stanzaName string, walPath string) error {
-	return runPgBackRest(ctx, "--stanza="+stanzaName, "archive-push", walPath)
+func (r *Runner) ArchivePush(ctx context.Context, stanzaName string, walPath string) error {
+	return r.runPgBackRest(ctx, "--stanza="+stanzaName, "archive-push", walPath)
 }
 
 // Backup takes a backup of the PostgreSQL cluster.
 // backupType should be "full", "diff", or "incr".
 // annotation is a key=value pair attached to the backup for identification.
-func Backup(ctx context.Context, stanzaName string, backupType string, annotation string) error {
+func (r *Runner) Backup(ctx context.Context, stanzaName string, backupType string, annotation string) error {
 	contextLog := log.FromContext(ctx)
 	contextLog.Info("Starting pgbackrest backup", "stanza", stanzaName, "type", backupType)
 
@@ -310,17 +278,13 @@ func Backup(ctx context.Context, stanzaName string, backupType string, annotatio
 		args = append(args, "--annotation="+annotation)
 	}
 
-	return runPgBackRest(ctx, args...)
+	return r.runPgBackRest(ctx, args...)
 }
 
 // Restore restores a PostgreSQL data directory from the pgbackrest repository.
-// A non-empty roleARN overrides AWS_ROLE_ARN.
-func Restore(ctx context.Context, stanzaName, pgDataPath, backupLabel, roleARN string) error {
+func (r *Runner) Restore(ctx context.Context, stanzaName, pgDataPath, backupLabel string) error {
 	contextLog := log.FromContext(ctx)
 	logArgs := []any{"stanza", stanzaName, "pgDataPath", pgDataPath, "backupLabel", backupLabel}
-	if roleARN != "" {
-		logArgs = append(logArgs, "roleARN", roleARN)
-	}
 	contextLog.Info("Starting pgbackrest restore", logArgs...)
 
 	args := []string{"--stanza=" + stanzaName, "restore", "--pg1-path=" + pgDataPath}
@@ -328,19 +292,19 @@ func Restore(ctx context.Context, stanzaName, pgDataPath, backupLabel, roleARN s
 		args = append(args, "--set="+backupLabel)
 	}
 
-	return runPgBackRestWithEnv(ctx, roleARNEnv(roleARN), args...)
+	return r.runPgBackRest(ctx, args...)
 }
 
 // ArchiveGet retrieves a WAL file from the pgbackrest repository.
 // Returns ErrWALNotFound if the WAL segment does not exist in the repository.
-func ArchiveGet(ctx context.Context, stanzaName string, walName string, destPath string) error {
-	err := runPgBackRest(ctx, "--stanza="+stanzaName, "archive-get", walName, destPath)
+func (r *Runner) ArchiveGet(ctx context.Context, stanzaName string, walName string, destPath string) error {
+	err := r.runPgBackRest(ctx, "--stanza="+stanzaName, "archive-get", walName, destPath)
 	if err == nil {
 		return nil
 	}
 
 	var cmdErr *CommandError
-	if errors.As(err, &cmdErr) && cmdErr.ExitCode == 2 {
+	if errors.As(err, &cmdErr) && cmdErr.ExitCode == 1 {
 		return ErrWALNotFound
 	}
 

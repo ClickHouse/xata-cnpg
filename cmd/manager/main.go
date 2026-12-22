@@ -23,6 +23,7 @@ The manager command is the main entrypoint of CloudNativePG operator.
 package main
 
 import (
+	"errors"
 	"os"
 
 	"github.com/cloudnative-pg/machinery/pkg/log"
@@ -38,6 +39,7 @@ import (
 	"github.com/xataio/xata-cnpg/internal/cmd/manager/walarchive"
 	"github.com/xataio/xata-cnpg/internal/cmd/manager/walrestore"
 	"github.com/xataio/xata-cnpg/internal/cmd/versions"
+	"github.com/xataio/xata-cnpg/pkg/management/walrpc"
 
 	_ "k8s.io/client-go/plugin/pkg/client/auth"
 )
@@ -69,6 +71,16 @@ func main() {
 	cmd.AddCommand(debug.NewCmd())
 
 	if err := cmd.Execute(); err != nil {
-		os.Exit(1)
+		os.Exit(exitCode(err))
 	}
+}
+
+func exitCode(err error) int {
+	if errors.Is(err, walrpc.ErrFatalRecovery) {
+		return 126
+	}
+	if errors.Is(err, walrpc.ErrWALNotFound) {
+		return 2
+	}
+	return 1
 }
