@@ -20,7 +20,9 @@ SPDX-License-Identifier: Apache-2.0
 package utils
 
 import (
+	"context"
 	"database/sql"
+	"errors"
 
 	"github.com/DATA-DOG/go-sqlmock"
 
@@ -77,15 +79,52 @@ var _ = Describe("Credentials management functions", func() {
 		Expect(DisableSuperuserPassword(db)).To(Succeed())
 	})
 
-	It("can set the password for a PostgreSQL role", func() {
+	It("can set the password for a PostgreSQL role", func(ctx context.Context) {
+		expectSuppressedLogging(mock)
 		mock.ExpectExec("ALTER ROLE \"testuser\" WITH PASSWORD 'testpassword'").
 			WillReturnResult(sqlmock.NewResult(0, 0))
-		Expect(SetUserPassword("testuser", "testpassword", db)).To(Succeed())
+		mock.ExpectCommit()
+		mock.ExpectExec("RESET log_transaction_sample_rate").WillReturnResult(sqlmock.NewResult(0, 0))
+		Expect(SetUserPassword(ctx, "testuser", "testpassword", db)).To(Succeed())
 	})
 
-	It("will correctly escape the password if needed", func() {
+	It("will correctly escape the password if needed", func(ctx context.Context) {
+		expectSuppressedLogging(mock)
 		mock.ExpectExec("ALTER ROLE \"testuser\" WITH PASSWORD 'this \"is\" weird but ''possible'''").
 			WillReturnResult(sqlmock.NewResult(0, 0))
-		Expect(SetUserPassword("testuser", "this \"is\" weird but 'possible'", db)).To(Succeed())
+		mock.ExpectCommit()
+		mock.ExpectExec("RESET log_transaction_sample_rate").WillReturnResult(sqlmock.NewResult(0, 0))
+		Expect(SetUserPassword(ctx, "testuser", "this \"is\" weird but 'possible'", db)).To(Succeed())
+	})
+
+	It("will rollback setting of the password if there is an error", func(ctx context.Context) {
+		expectSuppressedLogging(mock)
+		dbError := errors.New("kaboom")
+		mock.ExpectExec("ALTER ROLE \"testuser\" WITH PASSWORD 'this \"is\" weird but ''possible'''").
+			WillReturnError(dbError)
+		mock.ExpectRollback()
+		mock.ExpectExec("RESET log_transaction_sample_rate").WillReturnResult(sqlmock.NewResult(0, 0))
+		err := SetUserPassword(ctx, "testuser", "this \"is\" weird but 'possible'", db)
+		Expect(err).To(HaveOccurred())
+		Expect(err).To(MatchError(dbError))
 	})
 })
+
+// expectSuppressedLogging expects the statements that ExecWithSuppressedLogging
+// runs before the statement it protects
+func expectSuppressedLogging(mock sqlmock.Sqlmock) {
+	mock.ExpectExec("SET log_transaction_sample_rate = 0").WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectBegin()
+	for _, setting := range []string{
+		"SET LOCAL log_statement = 'none'",
+		"SET LOCAL log_min_error_statement = 'PANIC'",
+		"SET LOCAL log_min_duration_statement = -1",
+		"SET LOCAL log_min_duration_sample = -1",
+		"SET LOCAL debug_print_parse = off",
+		"SET LOCAL debug_print_rewritten = off",
+		"SELECT pg_catalog.set_config('debug_print_raw_parse', 'off', true) " +
+			"FROM pg_catalog.pg_settings WHERE name = 'debug_print_raw_parse'",
+	} {
+		mock.ExpectExec(setting).WillReturnResult(sqlmock.NewResult(0, 0))
+	}
+}
