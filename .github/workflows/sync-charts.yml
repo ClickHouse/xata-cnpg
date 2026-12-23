@@ -87,7 +87,7 @@ jobs:
         id: app-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          app-id: ${{ vars.XATAIO_GHA_APP_ID }}
+          client-id: ${{ vars.XATAIO_GHA_CLIENT_ID }}
           private-key: ${{ secrets.XATAIO_GHA_PRIVATE_KEY }}
           owner: xataio
           repositories: infra-new
