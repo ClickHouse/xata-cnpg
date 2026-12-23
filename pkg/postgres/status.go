@@ -34,6 +34,7 @@ import (
 
 // PostgresqlStatus defines a status for every instance in the cluster
 type PostgresqlStatus struct {
+	ActiveHardening           []string    `json:"activeHardening,omitempty"`
 	CurrentLsn                types.LSN   `json:"currentLsn,omitempty"`
 	ReceivedLsn               types.LSN   `json:"receivedLsn,omitempty"`
 	ReplayLsn                 types.LSN   `json:"replayLsn,omitempty"`

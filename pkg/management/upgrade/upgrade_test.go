@@ -34,6 +34,25 @@ import (
 	. "github.com/onsi/gomega"
 )
 
+var _ = Describe("reloadArgs", func() {
+	const record = "123:1000:mdwe"
+	base := []string{"manager", "instance", "run", "--instance-hardening=strict"}
+	want := []string{"manager", "instance", "run", "--instance-hardening=strict", "--hardening-handoff=" + record}
+
+	It("adds the verified record on the first upgrade", func() {
+		Expect(reloadArgs(base, record)).To(Equal(want))
+	})
+	It("replaces previous records on repeated upgrades", func() {
+		args := append(base, "--hardening-handoff=old", "--hardening-handoff", "older")
+		Expect(reloadArgs(args, record)).To(Equal(want))
+		Expect(reloadArgs(want, record)).To(Equal(want))
+	})
+	It("omits the flag when there is no verified record", func() {
+		Expect(reloadArgs(want, "")).To(Equal(base))
+		Expect(reloadArgs(base, "")).To(Equal(base))
+	})
+})
+
 var _ = Describe("validateInstanceManagerHash", func() {
 	const (
 		clusterName  = "test-cluster"

@@ -30,6 +30,7 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/cloudnative-pg/machinery/pkg/log"
 	jsonpatch "github.com/evanphx/json-patch/v5"
@@ -42,6 +43,7 @@ import (
 	"github.com/xataio/xata-cnpg/internal/cnpi/plugin"
 	cnpgiClient "github.com/xataio/xata-cnpg/internal/cnpi/plugin/client"
 	"github.com/xataio/xata-cnpg/internal/configuration"
+	"github.com/xataio/xata-cnpg/pkg/management/hardening"
 	"github.com/xataio/xata-cnpg/pkg/management/url"
 	"github.com/xataio/xata-cnpg/pkg/pgbackrest"
 	"github.com/xataio/xata-cnpg/pkg/postgres"
@@ -533,6 +535,25 @@ func NewInstance(
 	return pod, nil
 }
 
+// InstanceHardening resolves the policy at admission and again at pod creation.
+// Operator defaults can change without a Cluster update.
+func InstanceHardening(cluster *apiv1.Cluster) (hardening.Features, error) {
+	value, ok := cluster.Annotations[utils.InstanceHardeningAnnotationName]
+	if !ok {
+		value = configuration.Current.InstanceHardening
+	}
+	features, err := hardening.Parse(value)
+	if err != nil {
+		return nil, err
+	}
+	method := cluster.Spec.PostgresConfiguration.Parameters["io_method"]
+	if features.Has(hardening.Seccomp) && strings.EqualFold(method, "io_uring") {
+		return nil, fmt.Errorf("seccomp denies io_uring: set spec.postgresql.parameters.io_method to worker or sync, "+
+			"or set %s to off or audit", utils.InstanceHardeningAnnotationName)
+	}
+	return features, nil
+}
+
 func buildInstance(
 	cluster apiv1.Cluster,
 	nodeSerial int,
@@ -545,6 +566,14 @@ func buildInstance(
 	envConfig := CreatePodEnvConfig(cluster, podName)
 
 	podSpec := createClusterPodSpec(podName, cluster, envConfig, gracePeriod, tlsEnabled)
+	features, err := InstanceHardening(&cluster)
+	if err != nil {
+		return nil, fmt.Errorf("invalid instance hardening: %w", err)
+	}
+	if len(features) > 0 {
+		container := &podSpec.Containers[0]
+		container.Command = append(container.Command, "--instance-hardening="+features.String())
+	}
 
 	pod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
