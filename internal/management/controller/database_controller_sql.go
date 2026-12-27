@@ -276,7 +276,7 @@ func createDatabaseExtension(ctx context.Context, db *sql.DB, ext apiv1.Extensio
 		fmt.Fprintf(&sqlCreateExtension, " SCHEMA %s", pgx.Identifier{ext.Schema}.Sanitize())
 	}
 
-	_, err := db.ExecContext(ctx, sqlCreateExtension.String())
+	err := execWithUserSearchPath(ctx, db, sqlCreateExtension.String())
 	if err != nil {
 		contextLogger.Error(err, "while creating extension", "query", sqlCreateExtension.String())
 		return err
@@ -574,7 +574,7 @@ func createDatabaseFDW(ctx context.Context, db *sql.DB, fdw apiv1.FDWSpec) error
 		sqlCreateFDW.WriteString("OPTIONS (" + strings.Join(opts, ", ") + ")")
 	}
 
-	_, err := db.ExecContext(ctx, sqlCreateFDW.String())
+	err := execWithUserSearchPath(ctx, db, sqlCreateFDW.String())
 	if err != nil {
 		contextLogger.Error(err, "while creating foreign data wrapper", "query", sqlCreateFDW.String())
 		return err
@@ -613,7 +613,7 @@ func updateDatabaseFDW(ctx context.Context, db *sql.DB, fdw apiv1.FDWSpec, info 
 				pgx.Identifier{fdw.Name}.Sanitize(),
 				pgx.Identifier{fdw.Handler}.Sanitize(),
 			)
-			if _, err := db.ExecContext(ctx, changeHandlerSQL); err != nil {
+			if err := execWithUserSearchPath(ctx, db, changeHandlerSQL); err != nil {
 				return fmt.Errorf("altering handler of foreign data wrapper %w", err)
 			}
 			contextLogger.Info("altered foreign data wrapper handler", "name", fdw.Name, "handler", fdw.Handler)
@@ -641,7 +641,7 @@ func updateDatabaseFDW(ctx context.Context, db *sql.DB, fdw apiv1.FDWSpec, info 
 				pgx.Identifier{fdw.Name}.Sanitize(),
 				pgx.Identifier{fdw.Validator}.Sanitize(),
 			)
-			if _, err := db.ExecContext(ctx, changeValidatorSQL); err != nil {
+			if err := execWithUserSearchPath(ctx, db, changeValidatorSQL); err != nil {
 				return fmt.Errorf("altering validator of foreign data wrapper %w", err)
 			}
 

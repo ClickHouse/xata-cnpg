@@ -128,12 +128,12 @@ var _ = Describe("Managed publication controller tests", func() {
 		dbMock.ExpectQuery(publicationDetectionQuery).WithArgs(publication.Spec.Name).
 			WillReturnRows(noHits)
 
-		expectedCreate := sqlmock.NewResult(0, 1)
+		// Mocking Create publication
 		expectedQuery := fmt.Sprintf(
 			"CREATE PUBLICATION %s FOR ALL TABLES",
 			pgx.Identifier{publication.Spec.Name}.Sanitize(),
 		)
-		dbMock.ExpectExec(expectedQuery).WillReturnResult(expectedCreate)
+		expectExecWithUserSearchPath(dbMock, expectedQuery, nil)
 
 		err := reconcilePublication(ctx, fakeClient, r, publication)
 		Expect(err).ToNot(HaveOccurred())
@@ -152,7 +152,7 @@ var _ = Describe("Managed publication controller tests", func() {
 		expectedQuery := fmt.Sprintf("ALTER PUBLICATION %s SET TABLES IN SCHEMA \"public\"",
 			pgx.Identifier{publication.Spec.Name}.Sanitize(),
 		)
-		dbMock.ExpectExec(expectedQuery).WillReturnError(expectedError)
+		expectExecWithUserSearchPath(dbMock, expectedQuery, expectedError)
 
 		err := reconcilePublication(ctx, fakeClient, r, publication)
 		Expect(err).ToNot(HaveOccurred())
@@ -169,12 +169,11 @@ var _ = Describe("Managed publication controller tests", func() {
 				WillReturnRows(expectedValue)
 
 			// Mocking Create publication
-			expectedCreate := sqlmock.NewResult(0, 1)
 			expectedQuery := fmt.Sprintf(
 				"CREATE PUBLICATION %s FOR ALL TABLES",
 				pgx.Identifier{publication.Spec.Name}.Sanitize(),
 			)
-			dbMock.ExpectExec(expectedQuery).WillReturnResult(expectedCreate)
+			expectExecWithUserSearchPath(dbMock, expectedQuery, nil)
 
 			// Mocking Drop Publication
 			expectedDrop := fmt.Sprintf("DROP PUBLICATION IF EXISTS %s",
@@ -217,12 +216,11 @@ var _ = Describe("Managed publication controller tests", func() {
 				WillReturnRows(expectedValue)
 
 			// Mocking Create publication
-			expectedCreate := sqlmock.NewResult(0, 1)
 			expectedQuery := fmt.Sprintf(
 				"CREATE PUBLICATION %s FOR ALL TABLES",
 				pgx.Identifier{publication.Spec.Name}.Sanitize(),
 			)
-			dbMock.ExpectExec(expectedQuery).WillReturnResult(expectedCreate)
+			expectExecWithUserSearchPath(dbMock, expectedQuery, nil)
 
 			err := reconcilePublication(ctx, fakeClient, r, publication)
 			Expect(err).ToNot(HaveOccurred())
