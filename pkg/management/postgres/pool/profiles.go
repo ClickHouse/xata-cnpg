@@ -90,6 +90,15 @@ func fillDefaultParameters(config *pgx.ConnConfig) {
 
 // pinSearchPath pins search_path via the startup packet so it cannot be overridden by
 // database- or role-level defaults.
+//
+// The value must not contain any schema the tenant can create objects in
+// (CWE-426). Including "$user" or public lets a tenant-defined operator or
+// function with an exact argument-type match win over the implicit-cast
+// candidate in pg_catalog, even when pg_catalog is listed first (e.g. a
+// public.!~~(name, name) operator hijacking "rolname NOT LIKE ..."), which
+// executes tenant code as the superuser. Operator-issued DDL that must land
+// in public names the schema explicitly; user-authored SQL (initdb post-init
+// queries) re-sets the standard search_path itself.
 func pinSearchPath(config *pgx.ConnConfig) {
-	config.RuntimeParams["search_path"] = `"$user", public`
+	config.RuntimeParams["search_path"] = "pg_catalog, pg_temp"
 }

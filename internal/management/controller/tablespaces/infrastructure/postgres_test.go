@@ -35,7 +35,7 @@ var _ = Describe("Postgres tablespaces functions test", func() {
 		COALESCE(pg_roles.rolname, '') rolname
 	FROM pg_catalog.pg_tablespace
 	LEFT JOIN pg_catalog.pg_roles ON pg_tablespace.spcowner = pg_roles.oid
-	WHERE spcname NOT LIKE $1
+	WHERE spcname OPERATOR(pg_catalog.!~~) $1
 	`
 	expectedCreateStmt := "CREATE TABLESPACE \"%s\" OWNER \"%s\" " +
 		"LOCATION '/var/lib/postgresql/tablespaces/atablespace/data'"
