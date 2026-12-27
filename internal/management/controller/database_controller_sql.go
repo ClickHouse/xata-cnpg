@@ -452,13 +452,19 @@ func calculateAlterOptionsClauses(desiredOptions []apiv1.OptionSpec, currentOpti
 	return clauses
 }
 
+// detectDatabaseFDWSQL runs through withUserSearchPath: regproc output is
+// qualified relative to the current search_path, and it must match the
+// unqualified handler/validator names in the spec, which the DDL resolves
+// under the same path. Relations and operators are qualified because public
+// is in the path while it runs.
 const detectDatabaseFDWSQL = `
 SELECT
- fdwname, fdwhandler::regproc::text, fdwvalidator::regproc::text, fdwoptions,
+ fdwname, fdwhandler::pg_catalog.regproc::pg_catalog.text,
+ fdwvalidator::pg_catalog.regproc::pg_catalog.text, fdwoptions,
  a.rolname AS owner
-FROM pg_foreign_data_wrapper f
-JOIN pg_authid a ON f.fdwowner = a.oid
-WHERE fdwname = $1
+FROM pg_catalog.pg_foreign_data_wrapper f
+JOIN pg_catalog.pg_authid a ON f.fdwowner OPERATOR(pg_catalog.=) a.oid
+WHERE fdwname OPERATOR(pg_catalog.=) $1
 `
 
 func getDatabaseFDWInfo(ctx context.Context, db *sql.DB, fdw apiv1.FDWSpec) (*fdwInfo, error) {
@@ -467,10 +473,10 @@ func getDatabaseFDWInfo(ctx context.Context, db *sql.DB, fdw apiv1.FDWSpec) (*fd
 		optionsRaw pq.StringArray
 	)
 
-	if err := db.QueryRowContext(
-		ctx, detectDatabaseFDWSQL,
-		fdw.Name).
-		Scan(&result.Name, &result.Handler, &result.Validator, &optionsRaw, &result.Owner); err != nil {
+	if err := withUserSearchPath(ctx, db, func(tx *sql.Tx) error {
+		return tx.QueryRowContext(ctx, detectDatabaseFDWSQL, fdw.Name).
+			Scan(&result.Name, &result.Handler, &result.Validator, &optionsRaw, &result.Owner)
+	}); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, nil
 		}

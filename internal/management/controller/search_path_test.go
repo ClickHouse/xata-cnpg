@@ -31,9 +31,15 @@ import (
 
 // expectExecWithUserSearchPath registers the sqlmock expectations of a
 // statement run through execWithUserSearchPath. A nil err means success.
-func expectExecWithUserSearchPath(mock sqlmock.Sqlmock, query string, err error) {
+// expectUserSearchPathTx registers the BEGIN and SET LOCAL that open every
+// withUserSearchPath transaction.
+func expectUserSearchPathTx(mock sqlmock.Sqlmock) {
 	mock.ExpectBegin()
 	mock.ExpectExec(userObjectSearchPathSQL).WillReturnResult(sqlmock.NewResult(0, 0))
+}
+
+func expectExecWithUserSearchPath(mock sqlmock.Sqlmock, query string, err error) {
+	expectUserSearchPathTx(mock)
 	exec := mock.ExpectExec(query)
 	if err != nil {
 		exec.WillReturnError(err)

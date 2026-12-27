@@ -556,6 +556,7 @@ var _ = Describe("Managed Foreign Data Wrapper SQL", func() {
 
 	Context("getDatabaseFDWInfo", func() {
 		It("returns info when the fdw exists", func(ctx SpecContext) {
+			expectUserSearchPathTx(dbMock)
 			dbMock.
 				ExpectQuery(detectDatabaseFDWSQL).
 				WithArgs(fdw.Name).
@@ -563,6 +564,7 @@ var _ = Describe("Managed Foreign Data Wrapper SQL", func() {
 					sqlmock.NewRows([]string{"fdwname", "fdwhandler", "fdwvalidator", "options", "fdwowner"}).
 						AddRow("testfdw", "testhandler", "testvalidator", nil, "testowner"),
 				)
+			dbMock.ExpectCommit()
 			fdwInfo, err := getDatabaseFDWInfo(ctx, db, fdw)
 			Expect(err).ToNot(HaveOccurred())
 			Expect(fdwInfo).ToNot(BeNil())
@@ -573,12 +575,14 @@ var _ = Describe("Managed Foreign Data Wrapper SQL", func() {
 		})
 
 		It("returns nil info when the fdw does not exist", func(ctx SpecContext) {
+			expectUserSearchPathTx(dbMock)
 			dbMock.
 				ExpectQuery(detectDatabaseFDWSQL).
 				WithArgs(fdw.Name).
 				WillReturnRows(
 					sqlmock.NewRows([]string{"fdwname", "fdwhandler", "fdwvalidator", "options", "fdwowner"}),
 				)
+			dbMock.ExpectRollback()
 			fdwInfo, err := getDatabaseFDWInfo(ctx, db, fdw)
 			Expect(err).ToNot(HaveOccurred())
 			Expect(fdwInfo).To(BeNil())

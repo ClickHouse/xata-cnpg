@@ -30,9 +30,10 @@ import (
 // CREATE on the database can create.
 const userObjectSearchPathSQL = "SET LOCAL search_path TO public"
 
-// execWithUserSearchPath runs a declarative DDL statement whose unqualified,
-// user-supplied names (extension target schema, FDW handler and validator
-// functions, publication tables) must resolve the way they did before the
+// withUserSearchPath runs fn in a transaction whose search_path is scoped to
+// public, for declarative statements whose unqualified, user-supplied names
+// (extension target schema, FDW handler and validator functions, publication
+// tables) must resolve, and be read back, the way they did before the
 // connection pool pinned search_path to pg_catalog, pg_temp. Without this a
 // relocatable extension created without SCHEMA silently lands in pg_catalog.
 //
@@ -40,7 +41,7 @@ const userObjectSearchPathSQL = "SET LOCAL search_path TO public"
 // ROLLBACK, so the pooled connection always goes back with the pinned
 // search_path. That matters: operator-internal queries must never run with a
 // schema the tenant can create objects in (CWE-426).
-func execWithUserSearchPath(ctx context.Context, db *sql.DB, query string) error {
+func withUserSearchPath(ctx context.Context, db *sql.DB, fn func(tx *sql.Tx) error) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -53,9 +54,17 @@ func execWithUserSearchPath(ctx context.Context, db *sql.DB, query string) error
 	if _, err := tx.ExecContext(ctx, userObjectSearchPathSQL); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, query); err != nil {
+	if err := fn(tx); err != nil {
 		return err
 	}
 
 	return tx.Commit()
+}
+
+// execWithUserSearchPath runs a single statement through withUserSearchPath.
+func execWithUserSearchPath(ctx context.Context, db *sql.DB, query string) error {
+	return withUserSearchPath(ctx, db, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, query)
+		return err
+	})
 }
