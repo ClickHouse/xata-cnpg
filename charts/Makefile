@@ -1,7 +1,7 @@
 SHELL := /bin/bash
 
 CHART_NAME := cloudnative-pg
-CHART_REGISTRY ?= oci://ghcr.io/xataio/xata-cnpg/charts
+CHART_REGISTRY ?= oci://ghcr.io/clickhouse/xata-cnpg/charts
 # helm push names the registry repository after the name in Chart.yaml.
 CHART_PUBLISH_NAME ?= $(CHART_NAME)
 
@@ -49,12 +49,19 @@ ifneq ($(CHART_PUBLISH_NAME),$(CHART_NAME))
 endif
 
 # Package and push chart
+# GHCR can answer "not found" when helm tags a manifest it uploaded a moment before.
+# A second push finds the stored manifest and only applies the tag.
 push-chart: version-chart
 	@set -e; \
 	echo "Packaging $(CHART_PUBLISH_NAME)"; \
 	helm package $(CHART_NAME); \
 	echo "Pushing $(CHART_PUBLISH_NAME) to $(CHART_REGISTRY)"; \
-	helm push $(CHART_PUBLISH_NAME)-0.0.0-$(VERSION).tgz $(CHART_REGISTRY); \
+	for attempt in 1 2 3; do \
+		helm push $(CHART_PUBLISH_NAME)-0.0.0-$(VERSION).tgz $(CHART_REGISTRY) && break; \
+		if [ "$$attempt" -eq 3 ]; then exit 1; fi; \
+		echo "Retrying push of $(CHART_PUBLISH_NAME) in 10 seconds"; \
+		sleep 10; \
+	done; \
 	rm -f $(CHART_PUBLISH_NAME)-0.0.0-$(VERSION).tgz
 
 # Push chart (run `make update-crds` locally if CRDs changed)
