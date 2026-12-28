@@ -293,16 +293,12 @@ var _ = Describe("Managed Extensions SQL", func() {
 		createExtensionSQL := "CREATE EXTENSION \"testext\" VERSION \"1.0\" SCHEMA \"default\""
 
 		It("returns success when the extension has been created", func(ctx SpecContext) {
-			dbMock.
-				ExpectExec(createExtensionSQL).
-				WillReturnResult(sqlmock.NewResult(0, 1))
+			expectExecWithUserSearchPath(dbMock, createExtensionSQL, nil)
 			Expect(createDatabaseExtension(ctx, db, ext)).Error().NotTo(HaveOccurred())
 		})
 
 		It("fails when the extension could not be created", func(ctx SpecContext) {
-			dbMock.
-				ExpectExec(createExtensionSQL).
-				WillReturnError(testError)
+			expectExecWithUserSearchPath(dbMock, createExtensionSQL, testError)
 			Expect(createDatabaseExtension(ctx, db, ext)).Error().To(Equal(testError))
 		})
 	})
@@ -560,6 +556,7 @@ var _ = Describe("Managed Foreign Data Wrapper SQL", func() {
 
 	Context("getDatabaseFDWInfo", func() {
 		It("returns info when the fdw exists", func(ctx SpecContext) {
+			expectUserSearchPathTx(dbMock)
 			dbMock.
 				ExpectQuery(detectDatabaseFDWSQL).
 				WithArgs(fdw.Name).
@@ -567,6 +564,7 @@ var _ = Describe("Managed Foreign Data Wrapper SQL", func() {
 					sqlmock.NewRows([]string{"fdwname", "fdwhandler", "fdwvalidator", "options", "fdwowner"}).
 						AddRow("testfdw", "testhandler", "testvalidator", nil, "testowner"),
 				)
+			dbMock.ExpectCommit()
 			fdwInfo, err := getDatabaseFDWInfo(ctx, db, fdw)
 			Expect(err).ToNot(HaveOccurred())
 			Expect(fdwInfo).ToNot(BeNil())
@@ -577,12 +575,14 @@ var _ = Describe("Managed Foreign Data Wrapper SQL", func() {
 		})
 
 		It("returns nil info when the fdw does not exist", func(ctx SpecContext) {
+			expectUserSearchPathTx(dbMock)
 			dbMock.
 				ExpectQuery(detectDatabaseFDWSQL).
 				WithArgs(fdw.Name).
 				WillReturnRows(
 					sqlmock.NewRows([]string{"fdwname", "fdwhandler", "fdwvalidator", "options", "fdwowner"}),
 				)
+			dbMock.ExpectRollback()
 			fdwInfo, err := getDatabaseFDWInfo(ctx, db, fdw)
 			Expect(err).ToNot(HaveOccurred())
 			Expect(fdwInfo).To(BeNil())
@@ -594,23 +594,17 @@ var _ = Describe("Managed Foreign Data Wrapper SQL", func() {
 			"VALIDATOR \"testvalidator\" OPTIONS (\"testoption\" 'testvalue', \"testoption2\" 'testvalue2')"
 
 		It("returns success when the fdw has been created", func(ctx SpecContext) {
-			dbMock.
-				ExpectExec(createFDWSQL).
-				WillReturnResult(sqlmock.NewResult(0, 1))
+			expectExecWithUserSearchPath(dbMock, createFDWSQL, nil)
 			Expect(createDatabaseFDW(ctx, db, fdw)).Error().NotTo(HaveOccurred())
 		})
 
 		It("fails when the fdw could not be created", func(ctx SpecContext) {
-			dbMock.
-				ExpectExec(createFDWSQL).
-				WillReturnError(testError)
+			expectExecWithUserSearchPath(dbMock, createFDWSQL, testError)
 			Expect(createDatabaseFDW(ctx, db, fdw)).Error().To(Equal(testError))
 		})
 
 		It("success with NO HANDLER and NO VALIDATOR", func(ctx SpecContext) {
-			dbMock.
-				ExpectExec("CREATE FOREIGN DATA WRAPPER \"testfdw\" NO HANDLER NO VALIDATOR").
-				WillReturnResult(sqlmock.NewResult(0, 1))
+			expectExecWithUserSearchPath(dbMock, "CREATE FOREIGN DATA WRAPPER \"testfdw\" NO HANDLER NO VALIDATOR", nil)
 
 			Expect(createDatabaseFDW(ctx, db, apiv1.FDWSpec{
 				DatabaseObjectSpec: apiv1.DatabaseObjectSpec{
@@ -635,9 +629,7 @@ var _ = Describe("Managed Foreign Data Wrapper SQL", func() {
 		})
 
 		It("updates the fdw handler", func(ctx SpecContext) {
-			dbMock.
-				ExpectExec("ALTER FOREIGN DATA WRAPPER \"testfdw\" HANDLER \"testhandler\"").
-				WillReturnResult(sqlmock.NewResult(0, 1))
+			expectExecWithUserSearchPath(dbMock, "ALTER FOREIGN DATA WRAPPER \"testfdw\" HANDLER \"testhandler\"", nil)
 
 			Expect(updateDatabaseFDW(ctx, db, fdw,
 				&fdwInfo{Name: fdw.Name, Handler: "oldhandler", Validator: fdw.Validator, Owner: fdw.Owner})).
@@ -656,9 +648,7 @@ var _ = Describe("Managed Foreign Data Wrapper SQL", func() {
 		})
 
 		It("fail when setting the handler failed", func(ctx SpecContext) {
-			dbMock.
-				ExpectExec("ALTER FOREIGN DATA WRAPPER \"testfdw\" HANDLER \"testhandler\"").
-				WillReturnError(testError)
+			expectExecWithUserSearchPath(dbMock, "ALTER FOREIGN DATA WRAPPER \"testfdw\" HANDLER \"testhandler\"", testError)
 
 			Expect(updateDatabaseFDW(ctx, db, fdw,
 				&fdwInfo{Name: fdw.Name, Handler: "oldhandler", Validator: fdw.Validator, Owner: fdw.Owner})).
@@ -666,9 +656,7 @@ var _ = Describe("Managed Foreign Data Wrapper SQL", func() {
 		})
 
 		It("updates the fdw validator", func(ctx SpecContext) {
-			dbMock.ExpectExec(
-				"ALTER FOREIGN DATA WRAPPER \"testfdw\" VALIDATOR \"testvalidator\"").
-				WillReturnResult(sqlmock.NewResult(0, 1))
+			expectExecWithUserSearchPath(dbMock, "ALTER FOREIGN DATA WRAPPER \"testfdw\" VALIDATOR \"testvalidator\"", nil)
 
 			Expect(updateDatabaseFDW(ctx, db, fdw,
 				&fdwInfo{Name: fdw.Name, Handler: fdw.Handler, Validator: "oldvalidator", Owner: fdw.Owner})).
@@ -687,9 +675,7 @@ var _ = Describe("Managed Foreign Data Wrapper SQL", func() {
 		})
 
 		It("fail when setting the validator failed", func(ctx SpecContext) {
-			dbMock.
-				ExpectExec("ALTER FOREIGN DATA WRAPPER \"testfdw\" VALIDATOR \"testvalidator\"").
-				WillReturnError(testError)
+			expectExecWithUserSearchPath(dbMock, "ALTER FOREIGN DATA WRAPPER \"testfdw\" VALIDATOR \"testvalidator\"", testError)
 
 			Expect(updateDatabaseFDW(ctx, db, fdw,
 				&fdwInfo{Name: fdw.Name, Handler: fdw.Handler, Validator: "oldvalidator", Owner: fdw.Owner})).

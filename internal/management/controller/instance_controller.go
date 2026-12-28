@@ -72,17 +72,17 @@ const (
 	userSearchFunction               = "SELECT usename, passwd FROM pg_catalog.pg_shadow WHERE usename=$1;"
 	userSearchFunctionSearchPath     = "pg_catalog, pg_temp"
 	userSearchFunctionDetectionQuery = `SELECT COALESCE(COUNT(*) = 1 AND bool_and(
-			oid = pg_catalog.to_regprocedure('%[1]s.%[2]s(text)')
+			oid OPERATOR(pg_catalog.=) pg_catalog.to_regprocedure('%[1]s.%[2]s(text)')::pg_catalog.oid
 			AND prosrc = '%[3]s'
 			AND prosecdef
 			AND pg_catalog.pg_get_userbyid(proowner) = current_user
 			AND 'search_path=%[4]s' = ANY(proconfig)), false)
 		FROM pg_catalog.pg_proc
-		WHERE pronamespace = pg_catalog.to_regnamespace('%[1]s')
+		WHERE pronamespace OPERATOR(pg_catalog.=) pg_catalog.to_regnamespace('%[1]s')::pg_catalog.oid
 		AND proname = '%[2]s'`
 	userSearchFunctionOverloadsQuery = `SELECT pg_catalog.pg_get_function_identity_arguments(oid)
 		FROM pg_catalog.pg_proc
-		WHERE pronamespace = pg_catalog.to_regnamespace('%s')
+		WHERE pronamespace OPERATOR(pg_catalog.=) pg_catalog.to_regnamespace('%s')::pg_catalog.oid
 		AND proname = '%s'`
 	poolerPrivilegesDetectionQuery = `SELECT pg_catalog.has_database_privilege('%[1]s', '%[2]s', 'CONNECT')
 		AND pg_catalog.has_schema_privilege('%[1]s', '%[3]s', 'USAGE')
@@ -789,7 +789,9 @@ func (r *InstanceReconciler) reconcileExtensions(
 		// a DDL when it is not really needed.
 
 		if !extension.SkipCreateExtension && extensionIsUsed && !extensionIsInstalled {
-			_, err = tx.Exec(fmt.Sprintf("CREATE EXTENSION %s", extension.Name))
+			// The connection search_path is pinned to pg_catalog, so name the
+			// schema to keep the extension objects where they always were.
+			_, err = tx.Exec(fmt.Sprintf("CREATE EXTENSION %s SCHEMA public", extension.Name))
 		} else if !extensionIsUsed && extensionIsInstalled {
 			_, err = tx.Exec(fmt.Sprintf("DROP EXTENSION %s", extension.Name))
 		}

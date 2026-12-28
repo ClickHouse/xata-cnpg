@@ -70,7 +70,7 @@ func (r *PublicationReconciler) patchPublication(
 ) error {
 	sqls := toPublicationAlterSQL(obj)
 	for _, sqlQuery := range sqls {
-		if _, err := db.ExecContext(ctx, sqlQuery); err != nil {
+		if err := execWithUserSearchPath(ctx, db, sqlQuery); err != nil {
 			return err
 		}
 	}
@@ -83,9 +83,7 @@ func (r *PublicationReconciler) createPublication(
 	db *sql.DB,
 	obj *apiv1.Publication,
 ) error {
-	sqlQuery := toPublicationCreateSQL(obj)
-	_, err := db.ExecContext(ctx, sqlQuery)
-	return err
+	return execWithUserSearchPath(ctx, db, toPublicationCreateSQL(obj))
 }
 
 func toPublicationCreateSQL(obj *apiv1.Publication) string {

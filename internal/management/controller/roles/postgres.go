@@ -50,7 +50,7 @@ func List(ctx context.Context, db *sql.DB) ([]DatabaseRole, error) {
 			SELECT pg_catalog.array_agg(pg_catalog.pg_get_userbyid(roleid)) as inroles, member
 			FROM pg_catalog.pg_auth_members GROUP BY member
 		) mem ON member = oid
-		WHERE rolname not like 'pg\_%'`)
+		WHERE rolname OPERATOR(pg_catalog.!~~) 'pg\_%'`)
 	if err != nil {
 		return nil, wrapErr(err)
 	}
