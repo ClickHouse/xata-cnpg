@@ -705,6 +705,7 @@ claimRef
 clair
 className
 classid
+cleartext
 cli
 clientCA
 clientCASecret
