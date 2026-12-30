@@ -55,6 +55,7 @@ import (
 	"github.com/xataio/xata-cnpg/internal/management/linkerd"
 	"github.com/xataio/xata-cnpg/pkg/concurrency"
 	"github.com/xataio/xata-cnpg/pkg/management"
+	"github.com/xataio/xata-cnpg/pkg/management/hardening"
 	"github.com/xataio/xata-cnpg/pkg/management/postgres"
 	"github.com/xataio/xata-cnpg/pkg/management/postgres/logpipe"
 	"github.com/xataio/xata-cnpg/pkg/management/postgres/metrics"
@@ -88,10 +89,23 @@ func NewCmd() *cobra.Command {
 	var pprofHTTPServer bool
 	var statusPortTLS bool
 	var metricsPortTLS bool
+	var instanceHardening string
+	var hardeningHandoff string
+	var hardeningFeatures hardening.Features
 
 	cmd := &cobra.Command{
 		Use: "run [flags]",
 		PreRunE: func(cmd *cobra.Command, _ []string) error {
+			var err error
+			if hardeningFeatures, err = hardening.Parse(instanceHardening); err != nil {
+				return err
+			}
+			// Protect the manager before waiting for the Cluster. PostgreSQL
+			// continues to run during an online upgrade.
+			if err := hardening.ProtectManager(hardeningFeatures); err != nil {
+				return err
+			}
+
 			return management.WaitForGetCluster(cmd.Context(), client.ObjectKey{
 				Name:      clusterName,
 				Namespace: namespace,
@@ -104,6 +118,9 @@ func NewCmd() *cobra.Command {
 			)
 
 			checkCurrentOSRelease(ctx)
+			if len(hardeningFeatures) > 0 {
+				log.FromContext(ctx).Info("Instance hardening requested", "features", hardeningFeatures.String())
+			}
 
 			instance := postgres.NewInstance().
 				WithPodName(podName).
@@ -111,6 +128,8 @@ func NewCmd() *cobra.Command {
 				WithNamespace(namespace)
 
 			instance.PgData = pgData
+			instance.HardeningFeatures = hardeningFeatures
+			instance.RestoreHardeningHandoff(hardeningHandoff)
 			instance.StatusPortTLS = statusPortTLS
 			instance.MetricsPortTLS = metricsPortTLS
 
@@ -171,6 +190,9 @@ func NewCmd() *cobra.Command {
 		false,
 		"If true it will start a pprof debug http server on localhost:6060. Defaults to false.",
 	)
+	cmd.Flags().StringVar(&instanceHardening, "instance-hardening", "", "Hardening preset or comma-separated features")
+	cmd.Flags().StringVar(&hardeningHandoff, postgres.HardeningHandoffFlag, "", "Postmaster launch record")
+	_ = cmd.Flags().MarkHidden(postgres.HardeningHandoffFlag)
 	cmd.Flags().BoolVar(&statusPortTLS, "status-port-tls", false,
 		"Enable TLS for communicating with the operator")
 	cmd.Flags().BoolVar(&metricsPortTLS, "metrics-port-tls", false,

@@ -26,6 +26,7 @@ import (
 	"testing"
 
 	"github.com/xataio/xata-cnpg/pkg/executablehash"
+	"github.com/xataio/xata-cnpg/pkg/management/hardening"
 	"github.com/xataio/xata-cnpg/pkg/management/postgres"
 	pgstatus "github.com/xataio/xata-cnpg/pkg/postgres"
 	"github.com/xataio/xata-cnpg/pkg/versions"
@@ -40,6 +41,9 @@ func TestWaitingSlotStatus(t *testing.T) {
 			// No database or PGDATA exists. The endpoint must report manager
 			// metadata without connecting to PostgreSQL or electing a primary.
 			instance := &postgres.Instance{}
+			if upgrading {
+				instance.HardeningFeatures = hardening.Features{hardening.NoDumpable, hardening.MDWE}
+			}
 			instance.SetWaitingForPGData(true)
 			instance.InstanceManagerIsUpgrading.Store(upgrading)
 			ws := &remoteWebserverEndpoints{instance: instance}
@@ -59,6 +63,11 @@ func TestWaitingSlotStatus(t *testing.T) {
 			g.Expect(status.IsInstanceManagerUpgrading).To(Equal(upgrading))
 			g.Expect(status.MightBeUnavailable).To(BeTrue())
 			g.Expect(status.WaitingForPGData).To(BeTrue())
+			if upgrading {
+				g.Expect(status.ActiveHardening).To(Equal([]string{"no-dumpable"}))
+			} else {
+				g.Expect(response.Body.String()).NotTo(ContainSubstring("activeHardening"))
+			}
 			g.Expect(status.IsPrimary).To(BeFalse())
 			g.Expect(status.SystemID).To(BeEmpty())
 		})

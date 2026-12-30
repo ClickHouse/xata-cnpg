@@ -176,6 +176,7 @@ func (v *ClusterCustomValidator) ValidateDelete(_ context.Context, obj runtime.O
 func (v *ClusterCustomValidator) validate(r *apiv1.Cluster) (allErrs field.ErrorList) {
 	type validationFunc func(*apiv1.Cluster) field.ErrorList
 	validations := []validationFunc{
+		v.validateInstanceHardening,
 		v.validateInitDB,
 		v.validateRecoveryApplicationDatabase,
 		v.validatePgBaseBackupApplicationDatabase,
@@ -257,6 +258,18 @@ func (v *ClusterCustomValidator) validateClusterChanges(r, old *apiv1.Cluster) (
 	}
 
 	return allErrs
+}
+
+func (v *ClusterCustomValidator) validateInstanceHardening(r *apiv1.Cluster) field.ErrorList {
+	if _, err := specs.InstanceHardening(r); err != nil {
+		path := field.NewPath("metadata", "annotations").Key(utils.InstanceHardeningAnnotationName)
+		if _, ok := r.Annotations[utils.InstanceHardeningAnnotationName]; !ok {
+			return field.ErrorList{field.Invalid(field.NewPath("spec", "postgresql", "parameters").Key("io_method"),
+				r.Spec.PostgresConfiguration.Parameters["io_method"], err.Error())}
+		}
+		return field.ErrorList{field.Invalid(path, r.Annotations[utils.InstanceHardeningAnnotationName], err.Error())}
+	}
+	return nil
 }
 
 // validateLDAP validates the ldap postgres configuration

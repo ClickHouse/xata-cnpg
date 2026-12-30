@@ -27,6 +27,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"syscall"
 
 	"github.com/cloudnative-pg/machinery/pkg/log"
@@ -115,7 +116,7 @@ func FromReader(
 	log.Info("All log goroutines exited, will reload the instance manager")
 
 	// Now we are actually ready to reload the instance manager
-	err = reloadInstanceManager()
+	err = reloadInstanceManager(instance.HardeningHandoff())
 	if err != nil {
 		return fmt.Errorf("while replacing instance manager process: %w", err)
 	}
@@ -180,12 +181,32 @@ func validateInstanceManagerHash(
 	return nil
 }
 
+func reloadArgs(args []string, handoff string) []string {
+	const flag = "--" + postgres.HardeningHandoffFlag
+	result := make([]string, 0, len(args)+1)
+	for i := 0; i < len(args); i++ {
+		switch {
+		case args[i] == flag:
+			i++ // Skip the separate value too.
+		case strings.HasPrefix(args[i], flag+"="):
+			continue
+		default:
+			result = append(result, args[i])
+		}
+	}
+	if handoff != "" {
+		result = append(result, flag+"="+handoff)
+	}
+	return result
+}
+
 // reloadInstanceManager gracefully stops the log collection process and then
 // replace this process with a new one executing the new binary.
 // This function never returns in case of success.
-func reloadInstanceManager() error {
+func reloadInstanceManager(handoff string) error {
 	log.Info("Replacing current instance")
-	err := syscall.Exec(InstanceManagerPath, os.Args, os.Environ()) //nolint:gosec // execing our own binary with os.Args
+	args := reloadArgs(os.Args, handoff)
+	err := syscall.Exec(InstanceManagerPath, args, os.Environ()) //nolint:gosec // replacing our own binary
 	if err != nil {
 		return err
 	}

@@ -89,6 +89,14 @@ the `.spec.ephemeralVolumesSizeLimit.shm` field in the cluster spec.
 Use this field only in case of
 [PostgreSQL running with `posix` shared memory dynamic allocation](postgresql_conf.md#dynamic-shared-memory-settings).
 
+## Instance hardening
+
+Use the `cnpg.io/instanceHardening` annotation to override `INSTANCE_HARDENING`
+for one cluster. Set it to `"off"`, `"audit"`, `"baseline"`, `"strict"` or a
+comma-separated feature list. Remove it to inherit the operator default.
+Changes to the effective features trigger a rolling update. See
+[Instance hardening](instance_hardening.md) for requirements and monitoring.
+
 ## Environment variables
 
 You can customize some system behavior using environment variables. One example
@@ -139,10 +147,11 @@ spec:
     size: 1Gi
 ```
 
-The operator doesn't allow setting the following environment variables:
+The operator doesn't allow setting the following environment variables in `spec.env`:
 
 - `POD_NAME`
 - `NAMESPACE`
+- Any environment variable whose name starts with `CNPG_`
 - Any environment variable whose name starts with `PG` (except those that start
   with `PGBACKREST_`)
 

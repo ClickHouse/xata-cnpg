@@ -34,6 +34,7 @@ import (
 	apiv1 "github.com/xataio/xata-cnpg/api/v1"
 	"github.com/xataio/xata-cnpg/internal/management/cache"
 	"github.com/xataio/xata-cnpg/pkg/executablehash"
+	"github.com/xataio/xata-cnpg/pkg/management/hardening"
 	"github.com/xataio/xata-cnpg/pkg/management/postgres"
 	m "github.com/xataio/xata-cnpg/pkg/management/postgres/metrics"
 	"github.com/xataio/xata-cnpg/pkg/management/postgres/webserver/client/local"
@@ -85,6 +86,7 @@ type metrics struct {
 	PgStatWalMetrics             PgStatWalMetrics
 	NodesUsed                    prometheus.Gauge
 	InstanceManagerInfo          *prometheus.Desc
+	InstanceHardeningInfo        *prometheus.Desc
 }
 
 // PgStatWalMetrics is available from PG14+
@@ -219,6 +221,11 @@ func newMetrics() *metrics {
 				"implying the absence of High Availability (HA). Ideally this value " +
 				"should match the number of instances in the cluster.",
 		}),
+		InstanceHardeningInfo: prometheus.NewDesc(
+			prometheus.BuildFQName(PrometheusNamespace, "", "instance_hardening_info"),
+			"Configured and active instance hardening features.",
+			[]string{"feature", "configured", "active"}, nil,
+		),
 		InstanceManagerInfo: prometheus.NewDesc(
 			prometheus.BuildFQName(PrometheusNamespace, "", "instance_manager_info"),
 			"Information about the running instance manager. The value is always 1.",
@@ -305,6 +312,7 @@ func (e *Exporter) Describe(ch chan<- *prometheus.Desc) {
 	e.Metrics.LastAvailableBackupTimestamp.Describe(ch)
 	e.Metrics.NodesUsed.Describe(ch)
 	ch <- e.Metrics.InstanceManagerInfo
+	ch <- e.Metrics.InstanceHardeningInfo
 
 	if e.queries != nil {
 		e.queries.Describe(ch)
@@ -332,6 +340,7 @@ func (e *Exporter) Describe(ch chan<- *prometheus.Desc) {
 // export.
 func (e *Exporter) Collect(ch chan<- prometheus.Metric) {
 	e.collectInstanceManagerInfo(ch)
+	e.collectInstanceHardeningInfo(ch)
 
 	// Skip metrics collection while waiting for PGDATA — PostgreSQL isn't running yet
 	if e.instance.WaitingForPGData() {
@@ -360,6 +369,18 @@ func (e *Exporter) Collect(ch chan<- prometheus.Metric) {
 		}
 		log.Debug("collecting metrics from queries")
 		e.queries.Collect(ch)
+	}
+}
+
+func (e *Exporter) collectInstanceHardeningInfo(ch chan<- prometheus.Metric) {
+	active, known := e.instance.ActiveHardening()
+	for _, feature := range hardening.All() {
+		state := strconv.FormatBool(active.Has(feature))
+		if !known && feature != hardening.NoDumpable {
+			state = "unknown"
+		}
+		ch <- prometheus.MustNewConstMetric(e.Metrics.InstanceHardeningInfo, prometheus.GaugeValue, 1,
+			string(feature), strconv.FormatBool(e.instance.HardeningFeatures.Has(feature)), state)
 	}
 }
 

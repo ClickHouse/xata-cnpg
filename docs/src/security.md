@@ -395,6 +395,10 @@ securityContext:
     type: RuntimeDefault
 ```
 
+You can restrict access to the instance manager, limit executable memory
+and add system call filters to the container's seccomp profile. See
+[Instance hardening](instance_hardening.md).
+
 #### Customizing Security Contexts
 
 CloudNativePG provides fine-grained control over security contexts for both

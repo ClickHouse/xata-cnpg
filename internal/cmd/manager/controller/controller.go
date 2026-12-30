@@ -41,6 +41,7 @@ import (
 	schemeBuilder "github.com/xataio/xata-cnpg/internal/scheme"
 	webhookv1 "github.com/xataio/xata-cnpg/internal/webhook/v1"
 	"github.com/xataio/xata-cnpg/pkg/certs"
+	"github.com/xataio/xata-cnpg/pkg/management/hardening"
 	"github.com/xataio/xata-cnpg/pkg/multicache"
 	"github.com/xataio/xata-cnpg/pkg/utils"
 	"github.com/xataio/xata-cnpg/pkg/versions"
@@ -373,6 +374,9 @@ func loadConfiguration(
 	// Finally, read the config if it was provided
 	if len(configData) > 0 {
 		conf.ReadConfigMap(configData)
+	}
+	if _, err := hardening.Parse(conf.InstanceHardening); err != nil {
+		return fmt.Errorf("invalid INSTANCE_HARDENING: %w", err)
 	}
 
 	return nil

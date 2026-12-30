@@ -1,3 +1,4 @@
+ABI
 AES
 API's
 APIs
@@ -196,9 +197,9 @@ GeoSpatial
 Gi
 GitOps
 GoArch
+GoReleaser
 Golang
 GolangCI
-GoReleaser
 GoogleCredentials
 Grafana
 HH
@@ -229,6 +230,7 @@ IsolationCheckConfiguration
 Isovalent
 Istio
 Istio's
+JIT
 JSON
 JefeDavis
 Jihyuk
@@ -250,6 +252,7 @@ LDAPScheme
 LF
 LFX
 LLC
+LLVM
 LPV
 LSN
 LTS
@@ -266,6 +269,7 @@ LivenessProbeTimeout
 LoadBalancer
 LocalObjectReference
 MAPPEDMETRIC
+MDWE
 MVCC
 ManagedConfiguration
 ManagedRoles
@@ -281,6 +285,7 @@ MinIO
 Minikube
 MonitoringConfiguration
 MultiNamespace
+Multipath
 NFS
 NGINX
 NOBYPASSRLS
@@ -583,6 +588,7 @@ Zstandard
 abd
 accessKeyId
 accessModes
+activeHardening
 adc
 additionalCommandArgs
 additionalPodAffinity
@@ -823,7 +829,6 @@ disablePassword
 disabledDefaultServices
 discoverable
 displayName
-displayName
 distro
 distroless
 distros
@@ -834,6 +839,7 @@ dockle
 dod
 domainbetakubernetesiozone
 downtimes
+dumpable
 dvcmQ
 dwm
 dx
@@ -967,6 +973,7 @@ initializingPVC
 inplace
 installModes
 installplans
+instanceHardening
 instanceID
 instanceName
 instanceNames
@@ -1167,6 +1174,7 @@ persistentVolumeClaims
 persistentvolumeclaim
 persistentvolumeclaims
 pgAdmin
+pgBackRest
 pgBouncer
 pgBouncerIntegration
 pgBouncerSecrets
@@ -1251,6 +1259,7 @@ prometheus
 promotable
 promotionTimeout
 promotionToken
+promql
 provisioner
 psql
 publicationDBName
@@ -1337,6 +1346,7 @@ schemas
 sdk
 searchAttribute
 searchFilter
+seccomp
 seccompProfile
 secretAccessKey
 secretKeyRef
@@ -1540,8 +1550,8 @@ webhook
 webhooks
 webserver
 webtest
-wikipedia
 whitespace
+wikipedia
 wp
 writeService
 wsl
