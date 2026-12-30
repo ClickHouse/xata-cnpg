@@ -50,6 +50,7 @@ import (
 	"github.com/xataio/xata-cnpg/pkg/management/postgres/constants"
 	"github.com/xataio/xata-cnpg/pkg/management/postgres/logicalimport"
 	"github.com/xataio/xata-cnpg/pkg/management/postgres/pool"
+	"github.com/xataio/xata-cnpg/pkg/management/walbroker"
 	"github.com/xataio/xata-cnpg/pkg/system"
 )
 
@@ -64,6 +65,8 @@ type connectionProvider interface {
 
 // InitInfo contains all the info needed to bootstrap a new PostgreSQL instance
 type InitInfo struct {
+	// WAL serves initial pgBackRest replay for a restore job.
+	WAL *walbroker.Broker
 	// The data directory where to generate the new cluster
 	PgData string
 

@@ -24,6 +24,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"time"
 
@@ -71,6 +72,8 @@ func (body Response[T]) GetError() error {
 
 // Webserver wraps a webserver to make it a kubernetes Runnable
 type Webserver struct {
+	ready    chan struct{}
+	local    bool
 	server   *http.Server
 	routines []func(ctx context.Context)
 }
@@ -78,9 +81,13 @@ type Webserver struct {
 // NewWebServer creates a Webserver as a Kubernetes Runnable, given a http.Server
 func NewWebServer(server *http.Server) *Webserver {
 	return &Webserver{
+		ready:  make(chan struct{}),
 		server: server,
 	}
 }
+
+// Ready closes after this local server successfully binds its listener.
+func (ws *Webserver) Ready() <-chan struct{} { return ws.ready }
 
 // Start starts a webserver listener, implementing the K8s runnable interface
 func (ws *Webserver) Start(ctx context.Context) error {
@@ -91,9 +98,19 @@ func (ws *Webserver) Start(ctx context.Context) error {
 		contextLogger.Info("Starting webserver", "address", ws.server.Addr, "hasTLS", ws.server.TLSConfig != nil)
 
 		var err error
-		if ws.server.TLSConfig != nil {
+		switch {
+		case ws.server.TLSConfig != nil:
 			err = ws.server.ListenAndServeTLS("", "")
-		} else {
+		case ws.local:
+			ws.server.BaseContext = func(net.Listener) context.Context { return ctx }
+			listener, bindErr := (&net.ListenConfig{}).Listen(ctx, "tcp", ws.server.Addr)
+			if bindErr != nil {
+				errChan <- bindErr
+				return
+			}
+			close(ws.ready)
+			err = ws.server.Serve(listener)
+		default:
 			err = ws.server.ListenAndServe()
 		}
 		if err != nil {

@@ -541,6 +541,16 @@ func (ws *remoteWebserverEndpoints) pgArchivePartial(w http.ResponseWriter, req 
 		return
 	}
 
+	if cluster.Spec.Backup != nil && cluster.Spec.Backup.IsPgBackRestConfigured() &&
+		cluster.GetEnabledWALArchivePluginName() == "" {
+		if err := ws.instance.WAL.ArchivePartial(req.Context(), &cluster, walFile); err != nil {
+			sendBadRequestJSONResponse(w, "ERROR_WHILE_EXECUTING_WAL_ARCHIVE", "partial WAL archive failed")
+			return
+		}
+		sendJSONResponseWithData(w, http.StatusOK, walFile)
+		return
+	}
+
 	pgData := os.Getenv("PGDATA")
 	walRelativePath := path.Join("pg_wal", walFile)
 	partialWalFileRelativePath := fmt.Sprintf("%s.partial", walRelativePath)

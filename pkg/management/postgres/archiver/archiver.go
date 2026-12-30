@@ -24,11 +24,8 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"os"
 	"path"
 	"path/filepath"
-	"regexp"
-	"strings"
 	"time"
 
 	barmanArchiver "github.com/cloudnative-pg/barman-cloud/pkg/archiver"
@@ -43,7 +40,6 @@ import (
 	"github.com/xataio/xata-cnpg/internal/management/cache"
 	"github.com/xataio/xata-cnpg/pkg/management/postgres/constants"
 	"github.com/xataio/xata-cnpg/pkg/management/postgres/webserver/client/local"
-	"github.com/xataio/xata-cnpg/pkg/pgbackrest"
 	"github.com/xataio/xata-cnpg/pkg/postgres"
 	"github.com/xataio/xata-cnpg/pkg/utils"
 )
@@ -64,6 +60,9 @@ func (e ErrMissingWALArchiverPlugin) Error() string {
 	return fmt.Sprintf("wal archive plugin is not available: %s", e.PluginName)
 }
 
+// Push executes the chosen pgBackRest path after plugin dispatch.
+type Push func(context.Context, *apiv1.Cluster, string) error
+
 // ArchiveAllReadyWALs ensures that all WAL files that are in the "ready"
 // queue have been archived.
 // This is used to ensure that a former primary will archive the WAL files in
@@ -71,7 +70,7 @@ func (e ErrMissingWALArchiverPlugin) Error() string {
 func ArchiveAllReadyWALs(
 	ctx context.Context,
 	cluster *apiv1.Cluster,
-	pgData string,
+	pgData string, push Push,
 ) error {
 	contextLog := log.FromContext(ctx)
 
@@ -97,7 +96,7 @@ func ArchiveAllReadyWALs(
 		}
 
 		for _, wal := range walList.ReadyItemsToSlice() {
-			if err := internalRun(ctx, pgData, cluster, wal); err != nil {
+			if err := internalRun(ctx, pgData, cluster, wal, push); err != nil {
 				return err
 			}
 
@@ -129,9 +128,15 @@ func Run(
 	ctx context.Context,
 	podName, pgData string,
 	cluster *apiv1.Cluster,
-	walName string,
+	walName string, push Push,
 ) error {
 	contextLog := log.FromContext(ctx)
+
+	// Only mixed configurations need a role check before plugin dispatch.
+	// The broker decides whether a pure pgBackRest request can be skipped.
+	if len(cluster.Spec.Plugins) == 0 && cluster.Spec.Backup != nil && cluster.Spec.Backup.IsPgBackRestConfigured() {
+		return internalRun(ctx, pgData, cluster, walName, push)
+	}
 
 	if cluster.IsReplica() {
 		if podName != cluster.Status.CurrentPrimary && podName != cluster.Status.TargetPrimary {
@@ -154,112 +159,14 @@ func Run(
 		return errSwitchoverInProgress
 	}
 
-	return internalRun(ctx, pgData, cluster, walName)
-}
-
-// archiveWALViaPgBackRest archives a single WAL segment to the pgbackrest
-// repository. When the cluster is suspended it reports success without pushing
-// (the WAL is recycled, nothing is written to object storage). If the stanza
-// metadata is missing from the repository it recreates the stanza once and
-// retries the push.
-func archiveWALViaPgBackRest(ctx context.Context, cluster *apiv1.Cluster, pgData, walName string) error {
-	contextLog := log.FromContext(ctx)
-
-	// When suspended, pgbackrest stays configured but archiving is paused:
-	// report success without pushing, so PostgreSQL recycles the WAL and nothing
-	// is written to object storage. archive_mode stays "on", so resuming
-	// (clearing the flag) is restart-free.
-	if cluster.IsPgBackRestSuspended() {
-		contextLog.Debug("pgbackrest is suspended, skipping WAL archive-push", "walName", walName)
-		return nil
-	}
-
-	walPath := postgres.BuildWALPath(pgData, walName)
-
-	// PostgreSQL and ArchiveAllReadyWALs also request backup history files by name.
-	if isEmptyBackupHistoryFile(walPath) {
-		contextLog.Warning("Skipping archive-push of empty backup history file", "walName", walName)
-		return nil
-	}
-
-	contextLog.Info("Archiving WAL via pgbackrest", "walName", walName, "walPath", walPath)
-
-	stanza := cluster.GetPgBackRestStanzaName()
-	err := pgbackrest.ArchivePush(ctx, stanza, walPath)
-	if err == nil {
-		return nil
-	}
-
-	// If the stanza metadata (archive.info) was deleted from the repository,
-	// attempt to recreate it. This only succeeds when the S3 path is fully
-	// clean — if partial data remains, stanza-create will fail and the error
-	// is returned for manual intervention.
-	if pgbackrest.IsStanzaMissingFromRepo(err) {
-		contextLog.Warning("Stanza metadata missing from repository, recreating. " +
-			"Previous backups may be unavailable — a new full backup is recommended")
-		if stanzaErr := pgbackrest.StanzaCreate(ctx, stanza); stanzaErr != nil {
-			return fmt.Errorf("failed to recreate stanza after metadata loss: %w", stanzaErr)
-		}
-		return pgbackrest.ArchivePush(ctx, stanza, walPath)
-	}
-
-	// Work around https://github.com/pgbackrest/pgbackrest/issues/2856.
-	if name, ok := emptyBackupHistoryFileFromError(err); ok {
-		if markErr := markEmptyBackupHistoryFileDone(filepath.Dir(walPath), name); markErr != nil {
-			return errors.Join(err, markErr)
-		}
-		contextLog.Warning("Marked empty backup history file as archived", "walName", name)
-		return pgbackrest.ArchivePush(ctx, stanza, walPath)
-	}
-
-	return err
-}
-
-// emptyBackupHistoryFileRe matches the archive-push error that pgBackRest 2.59
-// raises when an empty backup history file is first in its ready queue.
-var emptyBackupHistoryFileRe = regexp.MustCompile(
-	`size of WAL segment '([0-9A-F]{24}\.[0-9A-F]{8}\.backup)' is 0`)
-
-// emptyBackupHistoryFileFromError returns the name of the backup history file
-// when a pgbackrest error reports that the file has zero size.
-func emptyBackupHistoryFileFromError(err error) (string, bool) {
-	var cmdErr *pgbackrest.CommandError
-	if !errors.As(err, &cmdErr) {
-		return "", false
-	}
-	match := emptyBackupHistoryFileRe.FindStringSubmatch(cmdErr.Stderr)
-	if match == nil {
-		return "", false
-	}
-	return match[1], true
-}
-
-// isEmptyBackupHistoryFile reports whether walPath is a zero-size backup
-// history file.
-func isEmptyBackupHistoryFile(walPath string) bool {
-	if !strings.HasSuffix(walPath, ".backup") {
-		return false
-	}
-	info, err := os.Stat(walPath)
-	return err == nil && info.Size() == 0
-}
-
-// markEmptyBackupHistoryFileDone marks the backup history file name in walDir
-// as archived, as PostgreSQL does after a successful archive_command. It
-// refuses to mark a file that is not empty.
-func markEmptyBackupHistoryFileDone(walDir, name string) error {
-	if !isEmptyBackupHistoryFile(filepath.Join(walDir, name)) {
-		return fmt.Errorf("%s is not an empty backup history file", name)
-	}
-	statusDir := filepath.Join(walDir, "archive_status")
-	return os.Rename(filepath.Join(statusDir, name+".ready"), filepath.Join(statusDir, name+".done"))
+	return internalRun(ctx, pgData, cluster, walName, push)
 }
 
 func internalRun(
 	ctx context.Context,
 	pgData string,
 	cluster *apiv1.Cluster,
-	walName string,
+	walName string, push Push,
 ) error {
 	contextLog := log.FromContext(ctx)
 	startTime := time.Now()
@@ -279,7 +186,7 @@ func internalRun(
 
 	// Archive via pgbackrest if configured
 	if cluster.Spec.Backup != nil && cluster.Spec.Backup.IsPgBackRestConfigured() {
-		return archiveWALViaPgBackRest(ctx, cluster, pgData, walName)
+		return push(ctx, cluster, walName)
 	}
 
 	// Request Barman Cloud to archive this WAL

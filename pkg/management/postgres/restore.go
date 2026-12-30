@@ -297,10 +297,15 @@ func (info InitInfo) Restore(ctx context.Context, cli client.Client) error {
 	//nolint:nestif
 	if recoverySource := cluster.GetRecoverySourcePgBackRest(); recoverySource != nil {
 		contextLogger.Info("Restore through pgbackrest detected", "stanza", recoverySource.StanzaName)
-		conf, err := info.restoreViaPgBackRest(ctx, cli, cluster)
+		conf, plan, err := info.restoreViaPgBackRest(ctx, cli, cluster)
 		if err != nil {
 			return err
 		}
+		teardown, err := info.WAL.InstallRecovery(ctx, plan.runner, plan.stanza, plan.config)
+		if err != nil {
+			return err
+		}
+		defer teardown()
 		config = conf
 	} else if pluginConfiguration := cluster.GetRecoverySourcePlugin(); pluginConfiguration != nil {
 		contextLogger.Info("Restore through plugin detected, proceeding...")
@@ -361,6 +366,11 @@ func (info InitInfo) Restore(ctx context.Context, cli client.Client) error {
 	return info.concludeRestore(ctx, cli, cluster, config, envs)
 }
 
+type recoveryPlan struct {
+	runner         *pgbackrest.Runner
+	stanza, config string
+}
+
 // restoreViaPgBackRest restores PGDATA from a pgbackrest repository.
 // pgbackrest writes restore_command and recovery_target_action to
 // postgresql.auto.conf during restore, but concludeRestore() removes
@@ -373,10 +383,10 @@ func (info InitInfo) restoreViaPgBackRest(
 	ctx context.Context,
 	cli client.Client,
 	cluster *apiv1.Cluster,
-) (string, error) {
+) (string, *recoveryPlan, error) {
 	recoverySource := cluster.GetRecoverySourcePgBackRest()
 	if recoverySource == nil {
-		return "", fmt.Errorf("pgbackrest recovery source not found in cluster spec")
+		return "", nil, fmt.Errorf("pgbackrest recovery source not found in cluster spec")
 	}
 
 	configContent, err := pgbackrest.GenerateConfigFromRepository(
@@ -384,47 +394,41 @@ func (info InitInfo) restoreViaPgBackRest(
 		recoverySource.Repository, recoverySource.Options, recoverySource.StanzaName, info.PgData,
 	)
 	if err != nil {
-		return "", fmt.Errorf("generating pgbackrest config for restore: %w", err)
+		return "", nil, fmt.Errorf("generating pgbackrest config for restore: %w", err)
 	}
 
 	if _, err := pgbackrest.WriteConfigFile(configContent, info.PgData); err != nil {
-		return "", fmt.Errorf("writing pgbackrest config for restore: %w", err)
+		return "", nil, fmt.Errorf("writing pgbackrest config for restore: %w", err)
 	}
 
 	backupLabel := ""
 	if recoverySource.BackupName != "" {
 		backup, err := info.getBackup(ctx, cli, recoverySource.BackupName)
 		if err != nil {
-			return "", fmt.Errorf("get pgbackrest backup: %w", err)
+			return "", nil, fmt.Errorf("get pgbackrest backup: %w", err)
 		}
 		backupLabel = backup.Status.BackupID
 		if backupLabel == "" {
-			return "", fmt.Errorf("backup label not found in pgbackrest backup")
+			return "", nil, fmt.Errorf("backup label not found in pgbackrest backup")
 		}
 	}
 
-	roleARN, err := pgbackrest.RepositoryRoleARN(recoverySource.Repository)
+	runner, err := info.WAL.Runner().ForRecovery(recoverySource.Repository)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 
-	if err := pgbackrest.Restore(ctx, recoverySource.StanzaName, info.PgData, backupLabel, roleARN); err != nil {
-		return "", fmt.Errorf("pgbackrest restore: %w", err)
+	if err := runner.Restore(ctx, recoverySource.StanzaName, info.PgData, backupLabel); err != nil {
+		return "", nil, fmt.Errorf("pgbackrest restore: %w", err)
 	}
 
-	// Build restore_command and recovery_target_action explicitly.
-	// pgbackrest writes these to postgresql.auto.conf during restore,
-	// but concludeRestore() strips them out (migratePostgresAutoConfFile
-	// removes restore_command from postgresql.auto.conf, and
-	// writeRecoveryConfiguration empties override.conf). We must return
-	// them here so they end up in custom.conf.
-	restoreCommand := pgbackrest.ArchiveGetCommand(recoverySource.StanzaName, roleARN)
-	config := fmt.Sprintf(
-		"recovery_target_action = promote\nrestore_command = '%s'\n",
-		restoreCommand,
-	)
-
-	return config, nil
+	if _, err := info.restoreCustomWalDir(ctx); err != nil {
+		return "", nil, err
+	}
+	const config = `recovery_target_action = promote
+restore_command = '/controller/manager wal-restore --pgbackrest-recovery %f "%p"'
+`
+	return config, &recoveryPlan{runner: runner, stanza: recoverySource.StanzaName, config: configContent}, nil
 }
 
 func (info InitInfo) ensureArchiveContainsLastCheckpointRedoWAL(

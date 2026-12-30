@@ -28,6 +28,7 @@ import (
 	"io"
 	"os"
 	"syscall"
+	"time"
 
 	"github.com/cloudnative-pg/machinery/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -96,9 +97,17 @@ func FromReader(
 		return fmt.Errorf("while granting the executable bit to the instance manager binary: %w", err)
 	}
 
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	reopen, err := instance.WAL.DrainForUpgrade(ctx)
+	if err != nil {
+		return fmt.Errorf("draining WAL operations: %w", err)
+	}
+
 	// Replace the new instance manager with the new one
 	//nolint:gosec // path from our own temp file
 	if err := os.Rename(updatedInstanceManager.Name(), InstanceManagerPath); err != nil {
+		reopen()
 		return fmt.Errorf("while replacing instance manager binary: %w", err)
 	}
 

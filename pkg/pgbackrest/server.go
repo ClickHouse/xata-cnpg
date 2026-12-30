@@ -45,7 +45,7 @@ type TLSServer struct {
 // Start launches the pgbackrest server as a background subprocess.
 // The server reads its TLS configuration from the pgbackrest config file.
 // This is a no-op if the server is already running.
-func (s *TLSServer) Start(ctx context.Context) error {
+func (s *TLSServer) Start(ctx context.Context, runner *Runner) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -83,9 +83,7 @@ func (s *TLSServer) Start(ctx context.Context) error {
 		return nil
 	}
 
-	args := []string{"--config=" + ConfigFilePath, "server"}
-
-	cmd := exec.Command(pgbackrestBinary, args...) // #nosec G204
+	cmd := runner.serverCommand()
 	if err := cmd.Start(); err != nil {
 		return err
 	}
@@ -103,6 +101,11 @@ func (s *TLSServer) Start(ctx context.Context) error {
 	go s.monitor(contextLog, cmd.Process, cmd.Wait)
 
 	return nil
+}
+
+// The server outlives the reconcile request and survives manager replacement.
+func (r *Runner) serverCommand() *exec.Cmd {
+	return r.command(context.Background(), "--config="+ConfigFilePath, "server")
 }
 
 func (s *TLSServer) monitor(contextLog log.Logger, process *os.Process, wait func() error) {

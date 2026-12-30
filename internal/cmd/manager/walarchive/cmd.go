@@ -21,6 +21,7 @@ SPDX-License-Identifier: Apache-2.0
 package walarchive
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -28,8 +29,10 @@ import (
 	"github.com/cloudnative-pg/machinery/pkg/log"
 	"github.com/spf13/cobra"
 
+	apiv1 "github.com/xataio/xata-cnpg/api/v1"
 	"github.com/xataio/xata-cnpg/pkg/management/postgres/archiver"
 	"github.com/xataio/xata-cnpg/pkg/management/postgres/webserver/client/local"
+	"github.com/xataio/xata-cnpg/pkg/management/walrpc"
 )
 
 // errSwitchoverInProgress is raised when there is a switchover in progress
@@ -38,7 +41,13 @@ var errSwitchoverInProgress = fmt.Errorf("switchover in progress, refusing archi
 
 // NewCmd creates the new cobra command
 func NewCmd() *cobra.Command {
-	var podName string
+	return newCmd(local.GetClusterWithPodName, local.NewClient().Cluster().SetWALArchiveStatusCondition)
+}
+
+func newCmd(
+	getCluster func() (*apiv1.Cluster, string, error),
+	report func(context.Context, string) error,
+) *cobra.Command {
 	var pgData string
 	cmd := cobra.Command{
 		Use:           "wal-archive [name]",
@@ -50,39 +59,37 @@ func NewCmd() *cobra.Command {
 			contextLog := log.WithName("wal-archive")
 			ctx := log.IntoContext(cobraCmd.Context(), contextLog)
 
-			if podName == "" {
-				err := fmt.Errorf("no pod-name value passed and failed to extract it from POD_NAME env variable")
-				contextLog.Error(err, logErrorMessage)
-				return err
-			}
-
-			localClient := local.NewClient()
-			cluster, errCluster := localClient.Cache().GetCluster()
+			cluster, managerPod, errCluster := getCluster()
 			if errCluster != nil {
 				return fmt.Errorf("failed to get cluster: %w", errCluster)
 			}
 
-			if err := archiver.Run(ctx, podName, pgData, cluster, args[0]); err != nil {
+			if managerPod == "" {
+				return errors.New("pod identity unavailable")
+			}
+			push := func(ctx context.Context, _ *apiv1.Cluster, path string) error {
+				return walrpc.NewClient().Archive(ctx, path)
+			}
+			if err := archiver.Run(ctx, managerPod, pgData, cluster, args[0], push); err != nil {
 				if errors.Is(err, errSwitchoverInProgress) {
 					contextLog.Warning("Refusing to archive WALs until the switchover is not completed",
 						"err", err)
 				} else {
 					contextLog.Error(err, logErrorMessage)
 				}
-				if reqErr := localClient.Cluster().SetWALArchiveStatusCondition(ctx, err.Error()); reqErr != nil {
+				if reqErr := report(ctx, err.Error()); reqErr != nil {
 					contextLog.Error(reqErr, "while invoking the set wal archive condition endpoint")
 				}
 				return err
 			}
 
-			if err := localClient.Cluster().SetWALArchiveStatusCondition(ctx, ""); err != nil {
+			if err := report(ctx, ""); err != nil {
 				contextLog.Error(err, "while invoking the set wal archive condition endpoint")
 			}
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&podName, "pod-name", os.Getenv("POD_NAME"), "The name of the "+
-		"current pod in k8s")
+	cmd.Flags().String("pod-name", "", "Ignored for compatibility; the manager supplies the pod name")
 	cmd.Flags().StringVar(&pgData, "pg-data", os.Getenv("PGDATA"), "The PGDATA to be used")
 
 	return &cmd

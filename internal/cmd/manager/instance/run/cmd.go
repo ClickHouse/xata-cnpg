@@ -60,6 +60,7 @@ import (
 	"github.com/xataio/xata-cnpg/pkg/management/postgres/metrics"
 	"github.com/xataio/xata-cnpg/pkg/management/postgres/webserver"
 	"github.com/xataio/xata-cnpg/pkg/management/postgres/webserver/metricserver"
+	"github.com/xataio/xata-cnpg/pkg/management/walbroker"
 	"github.com/xataio/xata-cnpg/pkg/pgbackrest"
 	pg "github.com/xataio/xata-cnpg/pkg/postgres"
 	instancestorage "github.com/xataio/xata-cnpg/pkg/reconciler/instance/storage"
@@ -110,6 +111,11 @@ func NewCmd() *cobra.Command {
 				WithClusterName(clusterName).
 				WithNamespace(namespace)
 
+			runner, err := pgbackrest.NewRunner(pgbackrest.DefaultExecutable, os.Environ())
+			if err != nil {
+				return err
+			}
+			instance.WAL = walbroker.New(runner, pgData, instance.GetPodName())
 			instance.PgData = pgData
 			instance.StatusPortTLS = statusPortTLS
 			instance.MetricsPortTLS = metricsPortTLS

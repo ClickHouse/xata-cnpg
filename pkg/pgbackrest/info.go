@@ -119,7 +119,7 @@ func (s *StanzaInfo) FindBackupByAnnotation(key, value string) *BackupInfo {
 
 // Info runs pgbackrest info and returns the parsed stanza info.
 // pgbackrest always returns an array but with --stanza it contains exactly one element.
-func Info(ctx context.Context, stanzaName string) (*StanzaInfo, error) {
+func (r *Runner) Info(ctx context.Context, stanzaName string) (*StanzaInfo, error) {
 	contextLog := log.FromContext(ctx)
 
 	fullArgs := []string{
@@ -131,7 +131,7 @@ func Info(ctx context.Context, stanzaName string) (*StanzaInfo, error) {
 
 	contextLog.Debug("Running pgbackrest info", "args", fullArgs)
 
-	cmd := exec.CommandContext(ctx, pgbackrestBinary, fullArgs...) // #nosec G204
+	cmd := r.command(ctx, fullArgs...)
 
 	stdout, err := cmd.Output()
 	if err != nil {

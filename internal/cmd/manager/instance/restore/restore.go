@@ -24,6 +24,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"time"
 
 	barmanCommand "github.com/cloudnative-pg/barman-cloud/pkg/command"
 	"github.com/cloudnative-pg/machinery/pkg/fileutils"
@@ -32,9 +33,12 @@ import (
 
 	"github.com/xataio/xata-cnpg/pkg/management"
 	"github.com/xataio/xata-cnpg/pkg/management/postgres"
+	"github.com/xataio/xata-cnpg/pkg/management/walbroker"
 )
 
 type restoreRunnable struct {
+	ready       <-chan struct{}
+	wal         *walbroker.Broker
 	cli         client.Client
 	clusterName string
 	namespace   string
@@ -44,6 +48,13 @@ type restoreRunnable struct {
 }
 
 func (r *restoreRunnable) Start(ctx context.Context) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(30 * time.Second):
+		return errors.New("timed out waiting for local restore listener")
+	case <-r.ready:
+	}
 	// we will wait this way for the mgr and informers to be online
 	if err := management.WaitForGetClusterWithClient(ctx, r.cli, client.ObjectKey{
 		Name:      r.clusterName,
@@ -53,6 +64,7 @@ func (r *restoreRunnable) Start(ctx context.Context) error {
 	}
 
 	info := postgres.InitInfo{
+		WAL:         r.wal,
 		ClusterName: r.clusterName,
 		Namespace:   r.namespace,
 		PgData:      r.pgData,

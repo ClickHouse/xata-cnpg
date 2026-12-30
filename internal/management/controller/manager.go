@@ -41,7 +41,7 @@ import (
 )
 
 type pgBackRestTLSServer interface {
-	Start(context.Context) error
+	Start(context.Context, *pgbackrest.Runner) error
 	Reload() error
 	IsRunning() bool
 }

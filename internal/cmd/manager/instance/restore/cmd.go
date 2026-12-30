@@ -40,6 +40,8 @@ import (
 	"github.com/xataio/xata-cnpg/internal/scheme"
 	"github.com/xataio/xata-cnpg/pkg/management/postgres"
 	"github.com/xataio/xata-cnpg/pkg/management/postgres/webserver"
+	"github.com/xataio/xata-cnpg/pkg/management/walbroker"
+	"github.com/xataio/xata-cnpg/pkg/pgbackrest"
 )
 
 // NewCmd creates the "restore" subcommand
@@ -69,8 +71,17 @@ func NewCmd() *cobra.Command {
 			}
 
 			// Step 1.1: add the local webserver to the manager
-			localSrv, err := webserver.NewLocalWebServer(
-				postgres.NewInstance().WithClusterName(clusterName).WithNamespace(namespace),
+			runner, err := pgbackrest.NewRunner(pgbackrest.DefaultExecutable, os.Environ())
+			if err != nil {
+				return err
+			}
+			instance := postgres.NewInstance().WithClusterName(clusterName).WithNamespace(namespace)
+			instance.PgData = pgData
+			instance.WAL, err = walbroker.NewRestore(runner, pgData, pgWal)
+			if err != nil {
+				return err
+			}
+			localSrv, err := webserver.NewLocalWebServer(instance,
 				mgr.GetClient(),
 				mgr.GetEventRecorderFor("local-webserver"),
 			)
@@ -84,6 +95,7 @@ func NewCmd() *cobra.Command {
 
 			// Step 2: add the restore process to the manager
 			restoreProcess := restoreRunnable{
+				ready: localSrv.Ready(), wal: instance.WAL,
 				cli:         mgr.GetClient(),
 				clusterName: clusterName,
 				namespace:   namespace,
@@ -91,7 +103,7 @@ func NewCmd() *cobra.Command {
 				pgWal:       pgWal,
 				cancel:      cancel,
 			}
-			if mgr.Add(&restoreProcess) != nil {
+			if err := mgr.Add(&restoreProcess); err != nil {
 				contextLogger.Error(err, "while building the restore process")
 				return err
 			}

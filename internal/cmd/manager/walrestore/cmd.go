@@ -39,7 +39,7 @@ import (
 	"github.com/xataio/xata-cnpg/internal/cnpi/plugin/repository"
 	"github.com/xataio/xata-cnpg/internal/management/cache"
 	"github.com/xataio/xata-cnpg/pkg/management/postgres/webserver/client/local"
-	"github.com/xataio/xata-cnpg/pkg/pgbackrest"
+	"github.com/xataio/xata-cnpg/pkg/management/walrpc"
 	"github.com/xataio/xata-cnpg/pkg/postgres"
 )
 
@@ -66,16 +66,30 @@ const (
 func NewCmd() *cobra.Command {
 	var podName string
 	var pgData string
+	var recovery bool
 
 	cmd := cobra.Command{
 		Use:           "wal-restore [name]",
 		SilenceErrors: true,
-		Args:          cobra.ExactArgs(2),
+		Args: func(cmd *cobra.Command, args []string) error {
+			err := cobra.ExactArgs(2)(cmd, args)
+			if recovery && err != nil {
+				return fmt.Errorf("%w: %w", walrpc.ErrFatalRecovery, err)
+			}
+			return err
+		},
 		RunE: func(cobraCmd *cobra.Command, args []string) error {
 			// TODO: The command is triggered by PG, resulting in the loss of stdout logs.
 			// TODO: We need to implement a logpipe to prevent this.
 			contextLog := log.WithName("wal-restore")
 			ctx := log.IntoContext(cobraCmd.Context(), contextLog)
+			if recovery {
+				err := walrpc.NewClient().Restore(ctx, args[0], args[1])
+				if err != nil && !errors.Is(err, walrpc.ErrWALNotFound) {
+					return fmt.Errorf("%w: %w", walrpc.ErrFatalRecovery, err)
+				}
+				return err
+			}
 			err := run(ctx, pgData, podName, args)
 			if err == nil {
 				return nil
@@ -84,7 +98,7 @@ func NewCmd() *cobra.Command {
 			switch {
 			case errors.Is(err, barmanRestorer.ErrWALNotFound):
 				// Nothing to log here. The failure has already been logged.
-			case errors.Is(err, pgbackrest.ErrWALNotFound):
+			case errors.Is(err, walrpc.ErrWALNotFound):
 				// Normal end-of-archive condition, already logged at debug
 				// level. PostgreSQL uses the failure to stop recovery or
 				// fall back to streaming replication.
@@ -105,6 +119,7 @@ func NewCmd() *cobra.Command {
 		},
 	}
 
+	cmd.Flags().BoolVar(&recovery, "pgbackrest-recovery", false, "Request WAL directly during initial replay")
 	cmd.Flags().StringVar(&podName, "pod-name", os.Getenv("POD_NAME"), "The name of the "+
 		"current pod in k8s")
 	cmd.Flags().StringVar(&pgData, "pg-data", os.Getenv("PGDATA"), "The PGDATA to be used")
@@ -118,11 +133,7 @@ func run(ctx context.Context, pgData string, podName string, args []string) erro
 	walName := args[0]
 	destinationPath := args[1]
 
-	var cluster *apiv1.Cluster
-	var err error
-
-	cacheClient := local.NewClient().Cache()
-	cluster, err = cacheClient.GetCluster()
+	cluster, managerPod, err := local.GetClusterWithPodName()
 	if err != nil {
 		return fmt.Errorf("failed to get cluster: %w", err)
 	}
@@ -150,10 +161,23 @@ func run(ctx context.Context, pgData string, podName string, args []string) erro
 	// (--restore-target-wal), replicas falling back to restore_command when
 	// streaming cannot provide a segment, and timeline history probing
 	// during promotion.
+	if cluster.Spec.Backup != nil && cluster.Spec.Backup.IsPgBackRestConfigured() {
+		if managerPod == "" {
+			return errors.New("manager pod identity unavailable")
+		}
+		podName = managerPod
+	}
 	if shouldRestoreViaPgBackRest(cluster, podName) {
-		return restoreWALViaPgBackRest(ctx, cluster, walName, destinationPath)
+		return walrpc.NewClient().Restore(ctx, walName, destinationPath)
 	}
 
+	return restoreWALViaBarman(ctx, cluster, podName, walName, destinationPath, startTime)
+}
+
+func restoreWALViaBarman(
+	ctx context.Context, cluster *apiv1.Cluster, podName, walName, destinationPath string, startTime time.Time,
+) error {
+	contextLog := log.FromContext(ctx)
 	recoverClusterName, recoverEnv, barmanConfiguration, err := GetRecoverConfiguration(cluster, podName)
 	if errors.Is(err, ErrNoBackupConfigured) {
 		// Backup not configured, skipping WAL
@@ -173,7 +197,7 @@ func run(ctx context.Context, pgData string, podName string, args []string) erro
 		return fmt.Errorf("while getting barman-cloud-wal-restore options: %w", err)
 	}
 
-	env, err := cacheClient.GetEnv(cache.WALRestoreKey)
+	env, err := local.NewClient().Cache().GetEnv(cache.WALRestoreKey)
 	if err != nil {
 		return fmt.Errorf("failed to get envs: %w", err)
 	}
@@ -279,42 +303,6 @@ func shouldRestoreViaPgBackRest(cluster *apiv1.Cluster, podName string) bool {
 		return false
 	}
 	return cluster.Spec.Backup != nil && cluster.Spec.Backup.IsPgBackRestConfigured()
-}
-
-// restoreWALViaPgBackRest fetches a single WAL segment (or timeline history
-// file) from the cluster's pgbackrest repository. pgbackrest provides its own
-// asynchronous prefetch (archive-async with archive-get-queue-max and a spool
-// on the PGDATA volume), so unlike the barman-cloud path there is no
-// wrapper-level spooling here.
-func restoreWALViaPgBackRest(ctx context.Context, cluster *apiv1.Cluster, walName, destinationPath string) error {
-	contextLog := log.FromContext(ctx)
-	startTime := time.Now()
-
-	// While suspended the cluster must leave no footprint in object storage
-	// and the stanza may not exist yet (e.g. warm-pool members): report "not
-	// found" so PostgreSQL moves on, mirroring the archive-push no-op in the
-	// archiver.
-	if cluster.IsPgBackRestSuspended() {
-		contextLog.Debug("pgbackrest is suspended, skipping WAL restore",
-			"walName", walName)
-		return pgbackrest.ErrWALNotFound
-	}
-
-	stanza := cluster.GetPgBackRestStanzaName()
-	if err := pgbackrest.ArchiveGet(ctx, stanza, walName, destinationPath); err != nil {
-		if errors.Is(err, pgbackrest.ErrWALNotFound) {
-			contextLog.Debug("WAL file not found in the pgbackrest repository",
-				"walName", walName,
-				"stanza", stanza)
-		}
-		return err
-	}
-
-	contextLog.Info("Restored WAL file via pgbackrest",
-		"walName", walName,
-		"stanza", stanza,
-		"totalTime", time.Since(startTime))
-	return nil
 }
 
 // restoreWALViaPlugins requests every capable plugin to restore the passed
